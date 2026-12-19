@@ -1,87 +1,69 @@
-name: Build Dafeiyu Android
+name: Build DSH Go wake-word APK
 
 on:
   workflow_dispatch:
-    inputs:
-      upstream_ref:
-        description: "Upstream cjosn/babywhale ref (branch, tag or commit)"
-        required: true
-        default: "2e70a7f3228f45773fb84cbb8e7900f4d496fafa"
   push:
     branches: [main]
     paths:
-      - ".github/workflows/build-dafeiyu-android.yml"
+      - .github/workflows/build-dafeiyu-android.yml
+      - dsh-go-wake-background-v2.patch
 
 permissions:
   contents: read
 
-concurrency:
-  group: build-dafeiyu-android
-  cancel-in-progress: false
-
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      DSH_MAVEN_MIRRORS: '0'
     steps:
-      - name: Checkout upstream (no fork, read-only)
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          repository: cjosn/babywhale
-          ref: ${{ inputs.upstream_ref || '2e70a7f3228f45773fb84cbb8e7900f4d496fafa' }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ccch1mneyyy/dsh-Go
+          ref: 5bde5690a9477a17aa20b490aba35c6e445be924
           path: upstream
           persist-credentials: false
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Apply and verify the wake patch
+        working-directory: upstream
+        run: |
+          git apply --check ../dsh-go-wake-background-v2.patch
+          git apply ../dsh-go-wake-background-v2.patch
+          git diff --check
+          python3 app/tool/l10n_merge.py --check
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Set up Node.js 24
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Set up Flutter (stable)
-        uses: subosito/flutter-action@v2
+          java-version: '17'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
-          cache: true
-
-      - name: Set up Android SDK 36
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android platform/build-tools 36
-        run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-
-      - name: Show tool versions
-        run: |
-          flutter --version
-          java -version
-          node --version
-          python3 --version
-
-      - name: Build bundled runtime (arm64-v8a)
-        working-directory: upstream
-        run: runtime/build-runtime.sh arm64-v8a
-
-      - name: Build release APK (arm64)
-        working-directory: upstream
-        run: tooling/build-apk.sh
-
-      - name: Collect APK and checksum
-        run: |
-          mkdir -p dist
-          cp upstream/app/build/app/outputs/flutter-apk/*.apk dist/
-          cd dist && sha256sum *.apk | tee SHA256SUMS && ls -lh
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+          flutter-version: '3.47.7'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          name: dafeiyu-arm64-apk
-          path: dist/
+          gradle-version: '9.3.1'
+      - name: Run Flutter checks
+        working-directory: upstream/app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub test/voice/call_wake_phrase_test.dart test/system_entry/launcher_entries_test.dart
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
+      - name: Run Android unit tests
+        working-directory: upstream/app/android
+        run: |
+          gradle --no-daemon wrapper --gradle-version 9.3.1
+          ./gradlew --no-daemon :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+      - name: Build the arm64 runtime and debug APK
+        working-directory: upstream
+        run: |
+          bash runtime/build-runtime.sh arm64-v8a
+          bash tooling/build-apk.sh --debug --no-companion --no-star
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dsh-go-dafeiyu-arm64-debug
+          path: upstream/app/build/app/outputs/flutter-apk/*arm64*debug*.apk
           if-no-files-found: error
-          retention-days: 14
