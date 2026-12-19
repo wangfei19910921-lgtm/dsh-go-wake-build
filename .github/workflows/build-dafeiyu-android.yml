@@ -1,0 +1,87 @@
+name: Build Dafeiyu Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Upstream cjosn/babywhale ref (branch, tag or commit)"
+        required: true
+        default: "2e70a7f3228f45773fb84cbb8e7900f4d496fafa"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-dafeiyu-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-dafeiyu-android
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout upstream (no fork, read-only)
+        uses: actions/checkout@v4
+        with:
+          repository: cjosn/babywhale
+          ref: ${{ inputs.upstream_ref || '2e70a7f3228f45773fb84cbb8e7900f4d496fafa' }}
+          path: upstream
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up Android SDK 36
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform/build-tools 36
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Show tool versions
+        run: |
+          flutter --version
+          java -version
+          node --version
+          python3 --version
+
+      - name: Build bundled runtime (arm64-v8a)
+        working-directory: upstream
+        run: runtime/build-runtime.sh arm64-v8a
+
+      - name: Build release APK (arm64)
+        working-directory: upstream
+        run: tooling/build-apk.sh
+
+      - name: Collect APK and checksum
+        run: |
+          mkdir -p dist
+          cp upstream/app/build/app/outputs/flutter-apk/*.apk dist/
+          cd dist && sha256sum *.apk | tee SHA256SUMS && ls -lh
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dafeiyu-arm64-apk
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
