@@ -1286,9 +1286,8 @@ new file mode 100644
 index 0000000..d20bf7e
 --- /dev/null
 +++ b/app/lib/state/wake_listening_state.dart
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,233 @@
 +import 'dart:async';
-+import 'dart:typed_data';
 +
 +import 'package:flutter/services.dart';
 +import 'package:flutter_riverpod/flutter_riverpod.dart';
