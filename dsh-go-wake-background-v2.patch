@@ -1,0 +1,1556 @@
+diff --git a/app/android/app/src/main/AndroidManifest.xml b/app/android/app/src/main/AndroidManifest.xml
+index 8728cc8..97da722 100644
+--- a/app/android/app/src/main/AndroidManifest.xml
++++ b/app/android/app/src/main/AndroidManifest.xml
+@@ -348,6 +348,11 @@
+             android:exported="false"
+             android:foregroundServiceType="microphone" />
+ 
++        <service
++            android:name=".voice.WakeListeningService"
++            android:exported="false"
++            android:foregroundServiceType="microphone" />
++
+         <!-- 手机操控: reads and drives the main screen, owns the status bar / confirm overlay (phone/a11y). -->
+         <service
+             android:name=".phone.a11y.PhoneA11yService"
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/companion/CompanionAssistant.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/companion/CompanionAssistant.kt
+index 0c34f3a..4e240b8 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/companion/CompanionAssistant.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/companion/CompanionAssistant.kt
+@@ -26,6 +26,8 @@ import android.view.WindowManager
+ import io.github.ccch1mneyyy.dsh_app.MainActivity
+ import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
+ import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
++import io.github.ccch1mneyyy.dsh_app.shortcuts.ShortcutsPlugin
++import io.github.ccch1mneyyy.dsh_app.voice.WakeListeningService
+ import java.util.UUID
+ 
+ internal object CompanionAssistant {
+@@ -89,12 +91,53 @@ internal object CompanionAssistant {
+ class CompanionAssistantService : VoiceInteractionService() {
+     override fun onReady() {
+         super.onReady()
++        active = this
+         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+     }
+ 
++    override fun onShutdown() {
++        if (active === this) {
++            active = null
++            wake = null
++            WakeListeningService.stop()
++        }
++        super.onShutdown()
++    }
++
+     override fun onLaunchVoiceAssistFromKeyguard() {
+         startActivity(CompanionAssistantUnlockActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+     }
++
++    companion object {
++        private const val WAKE_TICKET = "dsh_wake_ticket"
++        private var active: CompanionAssistantService? = null
++        private var wake: Pair<String, Long>? = null
++
++        // Main thread only. The selected system assistant, not a generic background service, presents the session.
++        internal fun requestWakeCall(detectedAt: Long): Boolean {
++            val service = active ?: return false
++            if (!CompanionAssistant.selected(service) || !ShortcutsPlugin.wakeFresh(detectedAt)) return false
++            if (service.getSystemService(KeyguardManager::class.java).isDeviceLocked) return false
++            val ticket = UUID.randomUUID().toString()
++            wake = ticket to detectedAt
++            return try {
++                service.showSession(Bundle().apply { putString(WAKE_TICKET, ticket) }, 0)
++                true
++            } catch (_: RuntimeException) {
++                wake = null
++                false
++            }
++        }
++
++        internal fun takeWakeCall(args: Bundle?): Long? {
++            val (id, at) = wake ?: return null
++            if (args?.getString(WAKE_TICKET) != id) return null
++            wake = null
++            return at.takeIf { ShortcutsPlugin.wakeFresh(it) }
++        }
++
++        internal fun isWakeRequest(args: Bundle?): Boolean = args?.containsKey(WAKE_TICKET) == true
++    }
+ }
+ 
+ class CompanionAssistantSessionService : VoiceInteractionSessionService() {
+@@ -119,6 +162,13 @@ private class CompanionAssistantSession(context: Context) : VoiceInteractionSess
+         main.removeCallbacks(openWithoutPage)
+         awaitingPage = false
+         returnToApp = !MainActivity.inForeground
++        if (CompanionAssistantService.isWakeRequest(args)) {
++            val wakeAt = CompanionAssistantService.takeWakeCall(args) ?: return
++            if (!context.getSystemService(KeyguardManager::class.java).isDeviceLocked) {
++                startAssistantActivity(EntryActivity.wakeCall(context, wakeAt))
++            }
++            return
++        }
+         if (context.getSystemService(KeyguardManager::class.java).isDeviceLocked) {
+             startAssistantActivity(CompanionAssistantUnlockActivity.intent(context))
+         } else if (showFlags and SHOW_WITH_ASSIST != 0 && CompanionAssistant.sharePage(context)) {
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiter.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiter.kt
+index 08ca00b..c7c5bae 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiter.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiter.kt
+@@ -14,6 +14,7 @@ object MicArbiter {
+     private var plugin: Holder? = null
+     private var dictation = 0
+     private val unfinished = HashSet<Int>()
++    private val idleListeners = linkedSetOf<() -> Unit>()
+ 
+     /** A dictation is running (or still closing). */
+     var dictating = false
+@@ -23,32 +24,56 @@ object MicArbiter {
+     fun beginDictation(): Int {
+         val holder = plugin
+         plugin = null
+-        holder?.yieldMic()
+         dictating = true
+-        return (++dictation).also { unfinished += it }
++        val token = (++dictation).also { unfinished += it }
++        holder?.yieldMic()
++        return token
+     }
+ 
+     /** Each dictation keeps its claim until its own recorder has finished closing. */
+     fun endDictation(token: Int) {
+-        unfinished.remove(token)
++        if (!unfinished.remove(token)) return
+         dictating = unfinished.isNotEmpty()
++        notifyIdle()
+     }
+ 
+     /** A plugin may listen: false while dictation runs. */
+     fun acquire(holder: Holder): Boolean {
+         if (dictating) return false
++        val previous = plugin
+         plugin = holder
++        if (previous !== holder) previous?.yieldMic()
+         return true
+     }
+ 
+     fun release(holder: Holder) {
+-        if (plugin === holder) plugin = null
++        if (plugin !== holder) return
++        plugin = null
++        notifyIdle()
++    }
++
++    internal fun acquireIfIdle(holder: Holder): Boolean {
++        if (dictating || plugin != null) return false
++        plugin = holder
++        return true
++    }
++
++    internal fun onIdle(listener: () -> Unit): () -> Unit {
++        idleListeners += listener
++        return { idleListeners -= listener }
++    }
++
++    internal val idle: Boolean get() = !dictating && plugin == null
++
++    private fun notifyIdle() {
++        if (idle) for (listener in idleListeners.toList()) listener()
+     }
+ 
+     /** Tests only. */
+     internal fun reset() {
+         plugin = null
+         unfinished.clear()
++        idleListeners.clear()
+         dictating = false
+     }
+ }
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/EntryActivity.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/EntryActivity.kt
+index 1987f62..adf8246 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/EntryActivity.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/EntryActivity.kt
+@@ -1,15 +1,18 @@
+ package io.github.ccch1mneyyy.dsh_app.shortcuts
+ 
+ import android.app.Activity
++import android.app.KeyguardManager
+ import android.content.Context
+ import android.content.Intent
+ import android.os.Bundle
++import android.os.SystemClock
+ import io.github.ccch1mneyyy.dsh_app.MainActivity
+ import io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistant
+ import io.github.ccch1mneyyy.dsh_app.companion.CompanionReminderReceiver
+ import io.github.ccch1mneyyy.dsh_app.companion.ReminderKey
+ import io.github.ccch1mneyyy.dsh_app.pet.PetOverlay
+ import io.github.ccch1mneyyy.dsh_app.pet.PetScreenshot
++import io.github.ccch1mneyyy.dsh_app.voice.WakeListeningService
+ 
+ /**
+  * Where the launcher shortcuts (res/xml/shortcuts.xml and the recent conversations) and the
+@@ -24,6 +27,22 @@ import io.github.ccch1mneyyy.dsh_app.pet.PetScreenshot
+ class EntryActivity : Activity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        if (intent.action == ACTION_WAKE_NOTIFICATION || intent.action == ACTION_WAKE_CALL) {
++            val locked = getSystemService(KeyguardManager::class.java).isDeviceLocked
++            val at = intent.getLongExtra(ShortcutsPlugin.EXTRA_WAKE_AT, -1)
++            val openedAt = SystemClock.elapsedRealtime()
++            if (savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 || locked ||
++                (intent.action == ACTION_WAKE_NOTIFICATION && !WakeListeningService.takeWakeNotification(at, openedAt)) ||
++                (intent.action == ACTION_WAKE_CALL && !ShortcutsPlugin.wakeFresh(at))
++            ) {
++                finish()
++                return
++            }
++            if (intent.action == ACTION_WAKE_NOTIFICATION) {
++                intent.action = ACTION_WAKE_CALL
++                intent.putExtra(ShortcutsPlugin.EXTRA_WAKE_AT, openedAt)
++            }
++        }
+         if (intent.hasExtra(EXTRA_PET_GENERATION) && !PetOverlay.acceptsOpen(intent.getStringExtra(EXTRA_PET_GENERATION))) {
+             // A screenshot nobody will open doesn't wait in the cache for the next one.
+             if (intent.action == ACTION_SCREENSHOT) intent.getStringExtra(EXTRA_PATH)?.let { PetScreenshot.discard(this, it) }
+@@ -54,6 +73,9 @@ class EntryActivity : Activity() {
+                         putExtra(ShortcutsPlugin.EXTRA_ASSIST_PAGE, intent.getStringExtra(ShortcutsPlugin.EXTRA_ASSIST_PAGE))
+                         putExtra(ShortcutsPlugin.EXTRA_ASSIST_RETURN, intent.getBooleanExtra(ShortcutsPlugin.EXTRA_ASSIST_RETURN, false))
+                     }
++                    if (kind == ShortcutsPlugin.KIND_WAKE_CALL) {
++                        putExtra(ShortcutsPlugin.EXTRA_WAKE_AT, intent.getLongExtra(ShortcutsPlugin.EXTRA_WAKE_AT, -1))
++                    }
+                     intent.getStringExtra(EXTRA_SESSION)?.let { putExtra(ShortcutsPlugin.EXTRA_SESSION, it) }
+                     intent.getStringExtra(EXTRA_HOST)?.let { putExtra(ShortcutsPlugin.EXTRA_HOST, it) }
+                     if (kind == ShortcutsPlugin.KIND_CHAT) {
+@@ -92,6 +114,8 @@ class EntryActivity : Activity() {
+         const val ACTION_SCREENSHOT = "io.github.ccch1mneyyy.dsh_app.action.SCREENSHOT"
+         const val ACTION_COMPANION_TASK = "io.github.ccch1mneyyy.dsh_app.action.OPEN_COMPANION_TASK"
+         private const val ACTION_COMPANION_ASSISTANT = "io.github.ccch1mneyyy.dsh_app.action.COMPANION_ASSISTANT"
++        private const val ACTION_WAKE_CALL = "io.github.ccch1mneyyy.dsh_app.action.WAKE_CALL"
++        private const val ACTION_WAKE_NOTIFICATION = "io.github.ccch1mneyyy.dsh_app.action.WAKE_NOTIFICATION"
+         private const val ACTION_OPEN_APP = "io.github.ccch1mneyyy.dsh_app.action.OPEN_APP"
+         const val EXTRA_PET_GENERATION = "pet_generation"
+         const val EXTRA_SESSION = "session_id"
+@@ -107,6 +131,7 @@ class EntryActivity : Activity() {
+             ACTION_SCREENSHOT -> ShortcutsPlugin.KIND_SCREENSHOT
+             ACTION_COMPANION_TASK -> ShortcutsPlugin.KIND_COMPANION_TASK
+             ACTION_COMPANION_ASSISTANT -> ShortcutsPlugin.KIND_COMPANION_ASSISTANT
++            ACTION_WAKE_CALL -> ShortcutsPlugin.KIND_WAKE_CALL
+             else -> null
+         }
+ 
+@@ -120,6 +145,13 @@ class EntryActivity : Activity() {
+ 
+         fun openApp(context: Context): Intent = Intent(context, EntryActivity::class.java).setAction(ACTION_OPEN_APP)
+ 
++        internal fun wakeCall(context: Context, detectedAt: Long): Intent =
++            Intent(context, EntryActivity::class.java).setAction(ACTION_WAKE_CALL)
++                .putExtra(ShortcutsPlugin.EXTRA_WAKE_AT, detectedAt)
++
++        internal fun wakeNotification(context: Context, detectedAt: Long): Intent =
++            wakeCall(context, detectedAt).setAction(ACTION_WAKE_NOTIFICATION)
++
+         fun screenshot(context: Context, path: String): Intent =
+             Intent(context, EntryActivity::class.java).setAction(ACTION_SCREENSHOT).putExtra(EXTRA_PATH, path)
+ 
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/ShortcutsPlugin.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/ShortcutsPlugin.kt
+index 920c314..90e85b3 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/ShortcutsPlugin.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/shortcuts/ShortcutsPlugin.kt
+@@ -8,6 +8,7 @@ import android.content.pm.ShortcutManager
+ import android.graphics.drawable.Icon
+ import android.os.Handler
+ import android.os.Looper
++import android.os.SystemClock
+ import io.flutter.embedding.engine.plugins.FlutterPlugin
+ import io.flutter.embedding.engine.plugins.activity.ActivityAware
+ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+@@ -17,6 +18,7 @@ import io.flutter.plugin.common.PluginRegistry
+ import io.github.ccch1mneyyy.dsh_app.R
+ import io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistant
+ import io.github.ccch1mneyyy.dsh_app.icons.LauncherIconPlugin
++import io.github.ccch1mneyyy.dsh_app.voice.WakeListeningService
+ import java.util.UUID
+ import java.util.concurrent.ExecutorService
+ import java.util.concurrent.Executors
+@@ -64,7 +66,11 @@ class ShortcutsPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
+                 val held = ArrayList(pending)
+                 pending.clear()
+                 result.success(true)
+-                for (event in held) methods.invokeMethod("entry", event)
++                for (event in held) {
++                    if (event["kind"] != KIND_WAKE_CALL || WakeListeningService.isWakeEntryPending(event["at"] as Long)) {
++                        methods.invokeMethod("entry", event)
++                    }
++                }
+             }
+             "setRecent" -> {
+                 val items = (call.argument<List<*>>("items") ?: emptyList<Any>()).mapNotNull { raw ->
+@@ -148,6 +154,14 @@ class ShortcutsPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
+         }
+         // Consumed either way: an entry without our token goes nowhere.
+         if (intent.getStringExtra(EXTRA_TOKEN) != token) return true
++        if (kind == KIND_WAKE_CALL) {
++            val at = intent.getLongExtra(EXTRA_WAKE_AT, -1)
++            if (!WakeListeningService.isWakeEntryPending(at)) return true
++            val event = mapOf("kind" to kind, "at" to at)
++            pending.removeAll { it["kind"] == KIND_WAKE_CALL }
++            if (ready) methods.invokeMethod("entry", event) else pending += event
++            return true
++        }
+         if (kind == KIND_COMPANION_ASSISTANT) {
+             val event = mapOf("kind" to kind,
+                 "page" to CompanionAssistant.takePage(intent.getStringExtra(EXTRA_ASSIST_PAGE)),
+@@ -192,6 +206,10 @@ class ShortcutsPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
+         const val EXTRA_ASSIST_PAGE = "io.github.ccch1mneyyy.dsh_app.entry.ASSIST_PAGE"
+         const val EXTRA_ASSIST_RETURN = "io.github.ccch1mneyyy.dsh_app.entry.ASSIST_RETURN"
+         const val KIND_COMPANION_ASSISTANT = "companion_assistant"
++        internal const val EXTRA_WAKE_AT = "io.github.ccch1mneyyy.dsh_app.entry.WAKE_AT"
++        internal const val KIND_WAKE_CALL = "wake_call"
++        internal fun wakeFresh(at: Long, now: Long = SystemClock.elapsedRealtime()): Boolean =
++            at >= 0 && now - at in 0..10_000L
+         private const val EXTRA_TAKEN = "io.github.ccch1mneyyy.dsh_app.entry.TAKEN"
+ 
+         const val KIND_NEW = "new"
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcm.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcm.kt
+index 22b36a3..d3e008a 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcm.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcm.kt
+@@ -4,17 +4,20 @@ package io.github.ccch1mneyyy.dsh_app.voice
+ object StreamingPcm {
+     class Tap(val source: String, val id: Long, val send: (Tap, ByteArray, () -> Boolean) -> Unit)
+     @Volatile private var tap: Tap? = null
++    @Volatile private var wake: Tap? = null
+ 
+     fun enable(source: String, id: Long, send: (Tap, ByteArray, () -> Boolean) -> Unit) {
+-        tap = Tap(source, id, send)
++        val next = Tap(source, id, send)
++        if (source == "wake") wake = next else tap = next
+     }
+ 
+     fun disable(id: Long? = null) {
+         if (id == null || tap?.id == id) tap = null
++        if (id == null || wake?.id == id) wake = null
+     }
+ 
+-    fun current(source: String): Tap? = tap?.takeIf { it.source == source }
+-    fun current(value: Tap): Boolean = tap === value
++    fun current(source: String): Tap? = if (source == "wake") wake else tap?.takeIf { it.source == source }
++    fun current(value: Tap): Boolean = current(value.source) === value
+ 
+     fun offer(value: Tap, frame: ShortArray, valid: () -> Boolean) {
+         if (!current(value)) return
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt
+index 785744b..cace755 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt
+@@ -20,6 +20,8 @@ import io.flutter.plugin.common.EventChannel
+ import io.flutter.plugin.common.MethodCall
+ import io.flutter.plugin.common.MethodChannel
+ import io.flutter.plugin.common.PluginRegistry
++import io.github.ccch1mneyyy.dsh_app.R
++import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
+ import io.github.ccch1mneyyy.dsh_app.nativemedia.MicArbiter
+ 
+ /**
+@@ -70,6 +72,7 @@ class VoicePlugin :
+     }
+ 
+     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
++        WakeListeningService.stop()
+         StreamingPcm.disable()
+         methods.setMethodCallHandler(null)
+         events.setStreamHandler(null)
+@@ -119,7 +122,7 @@ class VoicePlugin :
+                 val source = call.argument<String>("source")
+                 val id = call.argument<Number>("pcmSession")?.toLong() ?: 0
+                 if (source == null) StreamingPcm.disable(id)
+-                else if (source == "call" || source == "dictation") {
++                else if (source == "call" || source == "dictation" || source == "wake") {
+                     StreamingPcm.enable(source, id) { tap, bytes, valid -> main.post {
+                         if (StreamingPcm.current(tap) && valid()) sink?.success(mapOf(
+                             "type" to "pcm", "bytes" to bytes, "rate" to 16000,
+@@ -129,6 +132,27 @@ class VoicePlugin :
+                 } else return result.error("pcm-source", "invalid PCM source", null)
+                 result.success(null)
+             }
++            "wakeStart" -> WakeListeningService.start(appContext,
++                started = { started -> result.success(started) },
++                stopped = { reason -> sink?.success(mapOf("type" to "wakeStopped", "reason" to reason)) },
++                captureChanged = { capturing -> sink?.success(mapOf("type" to "wakeCapture", "active" to capturing)) },
++                needsTap = { sink?.success(mapOf("type" to "wakeNeedsTap")) },
++            )
++            "wakeStop" -> {
++                WakeListeningService.stop()
++                result.success(null)
++            }
++            "wakeMatched" -> result.success(WakeListeningService.matched())
++            "wakeSettingsCopy" -> result.success(mapOf(
++                "title" to AppStrings.get(appContext, R.string.wake_settings_title, call.argument<String>("phrase") ?: ""),
++                "hint" to AppStrings.get(appContext, R.string.wake_settings_hint),
++                "switch" to AppStrings.get(appContext, R.string.wake_settings_switch),
++                "model" to AppStrings.get(appContext, R.string.wake_settings_model),
++                "unavailable" to AppStrings.get(appContext, R.string.wake_settings_unavailable),
++                "blocked" to AppStrings.get(appContext, R.string.wake_settings_blocked),
++            ))
++            "wakeEntryPending" -> result.success(WakeListeningService.isWakeEntryPending(call.argument<Number>("at")?.toLong() ?: -1L))
++            "wakeEntryOpened" -> result.success(WakeListeningService.acknowledgeWakeEntry(call.argument<Number>("at")?.toLong() ?: -1L))
+             "stop" -> stop(result)
+             "cancel" -> {
+                 releaseAll()
+@@ -380,6 +404,7 @@ class VoicePlugin :
+     }
+ 
+     override fun onCancel(arguments: Any?) {
++        WakeListeningService.stop()
+         StreamingPcm.disable()
+         sink = null
+     }
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt
+index c16517d..523518c 100644
+--- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt
+@@ -21,11 +21,13 @@ import kotlin.math.sqrt
+  * Reports the input level about every 60 ms and stops capturing by itself after [maxSeconds].
+  */
+ class WavRecorder(
+-    private val maxSeconds: Int,
++    private val maxSeconds: Int?,
+     private val onLevel: (Double) -> Unit,
+     private val onLimit: () -> Unit,
+     private val onError: () -> Unit,
+     private val isCurrentCapture: () -> Boolean = { true },
++    private val pcmSource: String = "dictation",
++    private val retainAudio: Boolean = true,
+ ) {
+     private var record: AudioRecord? = null
+     private var thread: Thread? = null
+@@ -80,12 +82,12 @@ class WavRecorder(
+         val r = record ?: return
+         val chunk = ShortArray(rate * 60 / 1000) // ~60 ms
+         val bytes = ByteBuffer.allocate(chunk.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+-        val limit = maxSeconds.toLong() * rate
++        val limit = maxSeconds?.toLong()?.times(rate)
+         val frames = PcmFrames(rate)
+         var pcmTap: StreamingPcm.Tap? = null
+         var captured = 0L
+         while (running) {
+-            val tap = StreamingPcm.current("dictation")
++            val tap = StreamingPcm.current(pcmSource)
+             val n = try {
+                 r.read(chunk, 0, chunk.size)
+             } catch (error: RuntimeException) {
+@@ -98,15 +100,18 @@ class WavRecorder(
+                 break
+             }
+             if (n == 0) continue
+-            val take = minOf(n.toLong(), limit - captured).toInt()
+-            bytes.clear()
+-            var sum = 0.0
+-            for (i in 0 until take) {
+-                val s = chunk[i]
+-                bytes.putShort(s)
+-                sum += s.toDouble() * s
++            val take = if (limit == null) n else minOf(n.toLong(), limit - captured).toInt()
++            if (retainAudio) {
++                bytes.clear()
++                var sum = 0.0
++                for (i in 0 until take) {
++                    val s = chunk[i]
++                    bytes.putShort(s)
++                    sum += s.toDouble() * s
++                }
++                synchronized(pcm) { pcm.write(bytes.array(), 0, take * 2) }
++                onLevel(levelOf(sum, take))
+             }
+-            synchronized(pcm) { pcm.write(bytes.array(), 0, take * 2) }
+             if (tap !== pcmTap) {
+                 frames.reset()
+                 pcmTap = tap
+@@ -114,7 +119,7 @@ class WavRecorder(
+             if (tap != null) frames.consume(chunk, take) { StreamingPcm.offer(tap, it, isCurrentCapture) }
+             captured += take
+             onLevel(levelOf(sum, take))
+-            if (captured >= limit) {
++            if (limit != null && captured >= limit) {
+                 val reached = synchronized(captureState) {
+                     if (!running) false else {
+                         running = false
+diff --git a/app/android/app/src/main/res/values-zh/i18n_strings.xml b/app/android/app/src/main/res/values-zh/i18n_strings.xml
+index 652bcb4..a2bfd26 100644
+--- a/app/android/app/src/main/res/values-zh/i18n_strings.xml
++++ b/app/android/app/src/main/res/values-zh/i18n_strings.xml
+@@ -320,6 +320,17 @@
+     <string name="voice_call_mute">静音</string>
+     <string name="voice_call_unmute">取消静音</string>
+     <string name="voice_call_hang_up">挂断</string>
++    <string name="wake_listening_title">唤醒词监听</string>
++    <string name="wake_listening_status">正在本机监听「大肥鱼」</string>
++    <string name="wake_listening_stop">停止监听</string>
++    <string name="wake_detected_title">已听到「大肥鱼」</string>
++    <string name="wake_detected_tap">如有锁屏请先解锁，点此打开语音通话</string>
++    <string name="wake_settings_title">说「%1$s」打开通话</string>
++    <string name="wake_settings_hint">需要设为安卓默认数字助理。开启后会在后台使用麦克风，只在本机识别；可从通知停止。</string>
++    <string name="wake_settings_switch">后台监听唤醒词</string>
++    <string name="wake_settings_model">请先在设置的语音页安装可用的实时字幕模型。</string>
++    <string name="wake_settings_unavailable">无法开始监听。请检查默认数字助理、通知权限和麦克风是否被占用。</string>
++    <string name="wake_settings_blocked">识别到了唤醒词，但这次没有打开通话。</string>
+     <!-- share -->
+     <string name="share_file">文件</string>
+     <string name="share_image">图片</string>
+diff --git a/app/android/app/src/main/res/values/i18n_strings.xml b/app/android/app/src/main/res/values/i18n_strings.xml
+index b94d7b1..4af9926 100644
+--- a/app/android/app/src/main/res/values/i18n_strings.xml
++++ b/app/android/app/src/main/res/values/i18n_strings.xml
+@@ -327,6 +327,17 @@
+     <string name="voice_call_mute">Mute</string>
+     <string name="voice_call_unmute">Unmute</string>
+     <string name="voice_call_hang_up">Hang up</string>
++    <string name="wake_listening_title">Wake-word listening</string>
++    <string name="wake_listening_status">Listening on this phone for “大肥鱼”</string>
++    <string name="wake_listening_stop">Stop listening</string>
++    <string name="wake_detected_title">Wake phrase heard</string>
++    <string name="wake_detected_tap">Unlock if needed, then tap to open the voice call</string>
++    <string name="wake_settings_title">Say “%1$s” to open the call</string>
++    <string name="wake_settings_hint">Requires DSH Go as the Android default assistant. Uses the microphone in the background and recognizes speech on this phone only. Stop it from the notification.</string>
++    <string name="wake_settings_switch">Listen in the background</string>
++    <string name="wake_settings_model">Install a working live captions model in Voice settings first.</string>
++    <string name="wake_settings_unavailable">Could not listen. Check the default assistant, notifications, and whether the microphone is in use.</string>
++    <string name="wake_settings_blocked">Heard the wake phrase but could not open the call this time.</string>
+     <!-- share -->
+     <string name="share_file">File</string>
+     <string name="share_image">Image</string>
+diff --git a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiterTest.kt b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiterTest.kt
+index 3d0b4a1..2dfef64 100644
+--- a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiterTest.kt
++++ b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/nativemedia/MicArbiterTest.kt
+@@ -9,6 +9,42 @@ import org.junit.Test
+ class MicArbiterTest {
+     @After fun tearDown() = MicArbiter.reset()
+ 
++    @Test fun micIdleIsReportedOnlyAfterAllRecordersHaveClosed() {
++        var idleCount = 0
++        val unsubscribe = MicArbiter.onIdle { idleCount++ }
++        val first = MicArbiter.beginDictation()
++        val second = MicArbiter.beginDictation()
++        MicArbiter.endDictation(first)
++        MicArbiter.endDictation(first)
++        assertEquals(0, idleCount)
++        MicArbiter.endDictation(second)
++        assertEquals(1, idleCount)
++        unsubscribe()
++        MicArbiter.endDictation(MicArbiter.beginDictation())
++        assertEquals(1, idleCount)
++    }
++
++    @Test fun backgroundWakeDoesNotDisplaceExistingMicUsers() {
++        val normal = MicArbiter.Holder { error("The existing listener must not be displaced") }
++        val wake = MicArbiter.Holder {}
++        assertTrue(MicArbiter.acquire(normal))
++        assertFalse(MicArbiter.acquireIfIdle(wake))
++        MicArbiter.release(normal)
++        val token = MicArbiter.beginDictation()
++        assertFalse(MicArbiter.acquireIfIdle(wake))
++        MicArbiter.endDictation(token)
++        assertTrue(MicArbiter.acquireIfIdle(wake))
++    }
++
++    @Test fun aMicActionYieldsBackgroundWakeBeforeItStarts() {
++        var yielded = 0
++        val wake = MicArbiter.Holder { yielded++ }
++        assertTrue(MicArbiter.acquireIfIdle(wake))
++        assertTrue(MicArbiter.acquire { })
++        assertEquals(1, yielded)
++        assertFalse(MicArbiter.acquireIfIdle(wake))
++    }
++
+     @Test fun dictationStopsAListeningPluginFirst() {
+         var yielded = 0
+         val plugin = MicArbiter.Holder { yielded++ }
+diff --git a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcmTest.kt b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcmTest.kt
+index 8676e6d..c9f29b1 100644
+--- a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcmTest.kt
++++ b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/StreamingPcmTest.kt
+@@ -7,6 +7,24 @@ import org.junit.Assert.assertTrue
+ import org.junit.Test
+ 
+ class StreamingPcmTest {
++    @Test fun wakeRegistrationSurvivesACallTapAndCanBeStoppedIndependently() {
++        StreamingPcm.disable()
++        try {
++            StreamingPcm.enable("wake", 10) { _, _, _ -> }
++            val wake = StreamingPcm.current("wake")!!
++            StreamingPcm.enable("call", 11) { _, _, _ -> }
++            assertTrue(StreamingPcm.current(wake))
++            StreamingPcm.disable(11)
++            assertTrue(StreamingPcm.current(wake))
++            StreamingPcm.enable("dictation", 12) { _, _, _ -> }
++            StreamingPcm.disable(10)
++            assertFalse(StreamingPcm.current(wake))
++            assertTrue(StreamingPcm.current("dictation") != null)
++        } finally {
++            StreamingPcm.disable()
++        }
++    }
++
+     @Test fun disabledAndStaleTapsDoNotEmitAndSourcesStaySeparate() {
+         val sent = mutableListOf<ByteArray>()
+         val frame = ShortArray(320) { -32767 }
+diff --git a/app/lib/links/launcher_entries.dart b/app/lib/links/launcher_entries.dart
+index 91a9b6d..9fda4ed 100644
+--- a/app/lib/links/launcher_entries.dart
++++ b/app/lib/links/launcher_entries.dart
+@@ -32,10 +32,12 @@ sealed class LauncherEntry {
+     final draftId = raw['draftId'];
+     final taskId = raw['taskId'];
+     final taskRev = raw['taskRev'];
++    final wakeAt = raw['at'];
+     final companion = companionPhoneWindow(sessionId is String ? sessionId : null);
+     return switch (raw['kind']) {
+       'new' => NewChatEntry(text: text),
+       'voice' => NewChatEntry(voice: true, text: text),
++      'wake_call' when wakeAt is int && wakeAt >= 0 => WakeCallEntry(wakeAt),
+       'companion_assistant' => CompanionAssistantEntry(
+         page: raw['page'] is String ? raw['page'] as String : null,
+         returnToApp: raw['returnToApp'] == true,
+@@ -81,6 +83,12 @@ class NewChatEntry extends LauncherEntry {
+   final bool voice;
+ }
+ 
++class WakeCallEntry extends LauncherEntry {
++  const WakeCallEntry(this.detectedAt);
++
++  final int detectedAt;
++}
++
+ /// The Android digital assistant opened the room, optionally with a system Assist snapshot.
+ class CompanionAssistantEntry extends LauncherEntry {
+   const CompanionAssistantEntry({this.page, this.returnToApp = false});
+diff --git a/app/lib/state/compose_inbox.dart b/app/lib/state/compose_inbox.dart
+index 7c7dd17..771a1c6 100644
+--- a/app/lib/state/compose_inbox.dart
++++ b/app/lib/state/compose_inbox.dart
+@@ -34,6 +34,7 @@ class ComposeRequest {
+     this.attachments = const [],
+     this.problems = const [],
+     this.voice = false,
++    this.wakeAt,
+     this.note,
+   });
+ 
+@@ -43,6 +44,7 @@ class ComposeRequest {
+     : text = '',
+       attachments = const [],
+       problems = const [],
++      wakeAt = null,
+       note = null;
+ 
+   final String text;
+@@ -57,6 +59,7 @@ class ComposeRequest {
+ 
+   /// Start dictation instead of showing the keyboard.
+   final bool voice;
++  final int? wakeAt;
+ 
+   /// Reads a share's files (copied into the app cache by the native side)
+   /// into attachments, then deletes the copies: the bytes live in the draft.
+diff --git a/app/lib/ui/chat/chat_screen.dart b/app/lib/ui/chat/chat_screen.dart
+index 48184b6..76dadec 100644
+--- a/app/lib/ui/chat/chat_screen.dart
++++ b/app/lib/ui/chat/chat_screen.dart
+@@ -62,6 +62,7 @@ import '../../state/settings_state.dart';
+ import '../../state/slim_mode_state.dart';
+ import '../../state/usage_state.dart';
+ import '../../state/voice_state.dart';
++import '../../state/wake_listening_state.dart';
+ import '../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
+ import '../../usage/usage_stats.dart';
+ import '../common/brief_notice.dart';
+@@ -1005,6 +1006,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+       while (mounted && ref.read(draftStoreProvider).loaded) {
+         final request = ref.read(composeInboxProvider.notifier).take();
+         if (request == null) break;
++        if (request.wakeAt case final int at) {
++          final scope = _draftScope;
++          bool armed() => mounted && identical(_draftScope, scope) &&
++              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
++              ModalRoute.isCurrentOf(context) == true && wakeListeningArmed(ref.read(wakeListeningProvider));
++          if (armed()) {
++            unawaited(_startCall(armed, wakeAt: at));
++          }
++          continue;
++        }
+         if (ref.read(currentSessionProvider) != null) {
+           ref.read(currentSessionProvider.notifier).select(null);
+         }
+@@ -1668,10 +1679,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+ 
+   /// 「语音通话」 with this conversation (a new chat gets its conversation
+   /// with the first thing said); [ownsDraft]: still the conversation it was asked from.
+-  Future<void> _startCall(bool Function() ownsDraft) async {
++  Future<void> _startCall(bool Function() ownsDraft, {int? wakeAt}) async {
+     final host = ref.read(activeHostProvider);
++    if (wakeAt != null && (!await wakeEntryPending(wakeAt) || !ownsDraft())) return;
+     // Dictation gives the microphone back first (what it heard so far goes, as on a draft switch).
+     await _voice.cancel();
++    if (wakeAt != null && !await wakeEntryPending(wakeAt)) return;
+     if (!mounted || !ownsDraft() || ref.read(activeHostProvider) != host) return;
+     final sessionId = ref.read(currentSessionProvider);
+     final listed = sessionId == null ? null : ref.read(chatProvider(sessionId)).title;
+@@ -1682,6 +1695,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
+       openChatCall(
+         context,
+         title: title,
++        onOpened: wakeAt == null ? null : () => unawaited(wakeEntryOpened(wakeAt)),
+         session: () async {
+           // Another host now: its conversation of the same id is not this call's.
+           if (!mounted || ref.read(activeHostProvider) != host) return null;
+diff --git a/app/lib/ui/settings/voice_settings_page.dart b/app/lib/ui/settings/voice_settings_page.dart
+index 28978c9..4e77dd8 100644
+--- a/app/lib/ui/settings/voice_settings_page.dart
++++ b/app/lib/ui/settings/voice_settings_page.dart
+@@ -13,9 +13,11 @@ import '../../state/connection_state.dart';
+ import '../../state/hosts_state.dart';
+ import '../../state/streaming_asr_model_state.dart';
+ import '../../state/streaming_asr_state.dart' show SystemAsrReadiness, ohosStreamingAsrReadyProvider;
++import '../../state/ui_mode_state.dart';
+ import '../../state/voice_model_state.dart';
+ import '../../state/voice_settings.dart';
+ import '../../state/voice_state.dart';
++import '../../state/wake_listening_state.dart';
+ import '../common/app_dialog.dart';
+ import '../companion/companion_voice_page.dart';
+ import '../providers/provider_widgets.dart';
+@@ -143,7 +145,8 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
+         : harmonyLocal
+         ? voiceModeOnHarmonyLocal(stored)
+         : stored;
+-    final ohos = ref.watch(operatingSystemProvider) == 'ohos';
++    final os = ref.watch(operatingSystemProvider);
++    final ohos = os == 'ohos';
+     final languages = ohos ? ref.watch(voiceCapabilitiesProvider).value?.languages : null;
+     final chineseOnly = languages != null && languages.isNotEmpty && languages.every((l) => l.startsWith('zh'));
+     final call = ref.watch(callSettingsProvider);
+@@ -221,6 +224,7 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
+             // HarmonyOS captions use its own recognizer: nothing to download.
+             children: [ohos ? const SystemAsrCard() : const StreamingAsrModelCard()],
+           ),
++        if (os == 'android' && !ref.watch(uiModeProvider).web) const _WakeListeningSection(),
+         SettingsSection(
+           title: l10n.speechCallSection,
+           footer: Text(l10n.speechCallFooter),
+@@ -285,6 +289,47 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
+   }
+ }
+ 
++class _WakeListeningSection extends ConsumerWidget {
++  const _WakeListeningSection();
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final l10n = context.l10n;
++    final copy = ref.watch(wakeSettingsCopyProvider).asData?.value;
++    final title = copy?['title'];
++    final hint = copy?['hint'];
++    final label = copy?['switch'];
++    if (copy == null || title == null || hint == null || label == null) return const SizedBox.shrink();
++    final status = ref.watch(wakeListeningProvider);
++    final controller = ref.read(wakeListeningProvider.notifier);
++    return SettingsSection(
++      title: title,
++      footer: Text(hint),
++      children: [
++        SettingsSwitchTile(
++          key: const ValueKey('speech-wake-listening'),
++          title: label,
++          subtitle: switch (status) {
++            WakeListeningStatus.needsModel => copy['model'],
++            WakeListeningStatus.permission => l10n.voiceErrorPermission,
++            WakeListeningStatus.unavailable => copy['unavailable'],
++            WakeListeningStatus.launchBlocked => copy['blocked'],
++            _ => null,
++          },
++          value: wakeListeningArmed(status),
++          onChanged: status == WakeListeningStatus.stopping ? null : (enabled) {
++            if (enabled) {
++              unawaited(controller.start());
++            } else {
++              controller.stop();
++            }
++          },
++        ),
++      ],
++    );
++  }
++}
++
+ /// The person's own cloud recognizer (OpenAI-compatible): saved as typed.
+ class _CloudAsrForm extends ConsumerStatefulWidget {
+   const _CloudAsrForm();
+diff --git a/app/lib/ui/shell/system_entry_host.dart b/app/lib/ui/shell/system_entry_host.dart
+index dfa5383..3c1c373 100644
+--- a/app/lib/ui/shell/system_entry_host.dart
++++ b/app/lib/ui/shell/system_entry_host.dart
+@@ -41,6 +41,7 @@ import '../../state/draft_store.dart';
+ import '../../state/hosts_state.dart';
+ import '../../state/phone_skill_draft_target.dart';
+ import '../../state/sessions_state.dart';
++import '../../state/wake_listening_state.dart';
+ import '../common/discard_guard.dart';
+ import '../companion/companion_page.dart';
+ import '../companion/companion_tasks_page.dart';
+@@ -167,6 +168,14 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
+         // intent can arrive a beat before Flutter hears it is resumed.
+         if (voice) await _untilResumed();
+         if (mounted) await _compose(ComposeRequest(text: text, voice: voice));
++      case WakeCallEntry(:final detectedAt):
++        final waiting = Stopwatch()..start();
++        bool fresh() => current() && generation == _entryGeneration && waiting.elapsed.inSeconds < 10 &&
++            wakeListeningArmed(ref.read(wakeListeningProvider));
++        await _untilResumed();
++        if (!fresh() || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
++        if (!await _showChat(current: fresh) || !fresh()) return;
++        ref.read(composeInboxProvider.notifier).push(ComposeRequest(wakeAt: detectedAt));
+       case ScreenshotEntry(:final path):
+         final draft = ref.read(draftStoreProvider).drafts['new'];
+         // Reuse share intake's validation and cache cleanup; unlike an opened
+diff --git a/app/lib/ui/speech/voice_call_page.dart b/app/lib/ui/speech/voice_call_page.dart
+index 5c97bae..9fd30a3 100644
+--- a/app/lib/ui/speech/voice_call_page.dart
++++ b/app/lib/ui/speech/voice_call_page.dart
+@@ -65,9 +65,10 @@ Future<void> openChatCall(
+   BuildContext context, {
+   required String title,
+   required Future<String?> Function() session,
++  VoidCallback? onOpened,
+ }) async {
+   final container = ProviderScope.containerOf(context, listen: false);
+-  await openVoiceCall(context, title: title, conversation: ChatCallConversation(container, session));
++  await openVoiceCall(context, title: title, conversation: ChatCallConversation(container, session), onOpened: onOpened);
+ }
+ 
+ /// Opens a call with [conversation]; [backdrop], when given, is the picture
+@@ -77,10 +78,11 @@ Future<void> openVoiceCall(
+   required String title,
+   required CallConversation conversation,
+   CallBackdrop? backdrop,
++  VoidCallback? onOpened,
+ }) async {
+   final container = ProviderScope.containerOf(context, listen: false);
+   container.read(readAloudProvider.notifier).stop();
+-  await Navigator.of(context).push(
++  final closed = Navigator.of(context).push(
+     PageRouteBuilder<void>(
+       opaque: true,
+       fullscreenDialog: true,
+@@ -97,6 +99,8 @@ Future<void> openVoiceCall(
+       },
+     ),
+   );
++  onOpened?.call();
++  await closed;
+   // Off the call: its conversation is no longer the one being heard (ChatCallConversation set it).
+   container.read(callChatProvider.notifier).set(null);
+ }
+diff --git a/app/lib/ui/web/web_home.dart b/app/lib/ui/web/web_home.dart
+index bc16a82..9f49c50 100644
+--- a/app/lib/ui/web/web_home.dart
++++ b/app/lib/ui/web/web_home.dart
+@@ -370,6 +370,9 @@ class _WebEntryHostState extends ConsumerState<WebEntryHost> {
+               : null;
+           await _compose(request);
+         }
++      case WakeCallEntry():
++        // The wake listener stops on switching to web; ignore a queued native call request.
++        return;
+       case ScreenshotEntry(:final path):
+         await _onShare(
+           IncomingShare(
+diff --git a/app/lib/voice/streaming_asr.dart b/app/lib/voice/streaming_asr.dart
+index b224f01..d1d1b61 100644
+--- a/app/lib/voice/streaming_asr.dart
++++ b/app/lib/voice/streaming_asr.dart
+@@ -98,6 +98,17 @@ class StreamingAsr {
+     });
+   }
+ 
++  /// Discards the current utterance without reloading the model after a mic handoff.
++  Future<void> resetUtterance() {
++    if (!active || _disposed) return _tail;
++    final run = ++_run;
++    return _enqueue(() async {
++      if (run != _run) return;
++      await _worker!.request(_Reset(run));
++      _loadedRun = run;
++    });
++  }
++
+   /// Flushes queued audio and emits its final text. Cancellation drops queued audio and results.
+   /// Both forms release the stream and model before returning.
+   Future<void> stop({bool finalize = true}) {
+@@ -152,6 +163,11 @@ class _Stop {
+   final bool finalize;
+ }
+ 
++class _Reset {
++  const _Reset(this.run);
++  final int run;
++}
++
+ class _Result {
+   const _Result(this.run, this.event);
+   final int run;
+@@ -288,6 +304,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+             if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
+           }
+           release();
++        case _Reset():
++          decoder!.reset();
++          previous = '';
++          run = command.run;
+       }
+       replies.send(const _Done());
+     } catch (error, stack) {
+diff --git a/app/lib/voice/streaming_pcm.dart b/app/lib/voice/streaming_pcm.dart
+index 25663fe..4219074 100644
+--- a/app/lib/voice/streaming_pcm.dart
++++ b/app/lib/voice/streaming_pcm.dart
+@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
+ 
+ import 'voice_platform_events.dart';
+ 
+-enum StreamingPcmSource { call, dictation }
++enum StreamingPcmSource { call, dictation, wake }
+ 
+ /// OH lifecycle signal from the same native tap; Android PCM is unchanged.
+ enum StreamingPcmReset { muted, resumed, stopped }
+diff --git a/app/test/system_entry/launcher_entries_test.dart b/app/test/system_entry/launcher_entries_test.dart
+index a9b07be..fb14aca 100644
+--- a/app/test/system_entry/launcher_entries_test.dart
++++ b/app/test/system_entry/launcher_entries_test.dart
+@@ -48,6 +48,13 @@ void main() {
+   TestWidgetsFlutterBinding.ensureInitialized();
+ 
+   group('LauncherEntry.parse', () {
++    test('the wake call has no transcript or draft payload', () {
++      expect(LauncherEntry.parse({'kind': 'wake_call'}), isNull);
++      expect(LauncherEntry.parse({'kind': 'wake_call', 'at': -1}), isNull);
++      expect(LauncherEntry.parse({'kind': 'wake_call', 'at': 42, 'text': 'ignored', 'sessionId': 'ignored'}),
++          isA<WakeCallEntry>().having((entry) => entry.detectedAt, 'detectedAt', 42));
++    });
++
+     test('new, voice and a conversation on its host', () {
+       expect(LauncherEntry.parse({'kind': 'new'}), isA<NewChatEntry>().having((e) => e.voice, 'voice', isFalse));
+       expect(LauncherEntry.parse({'kind': 'voice'}), isA<NewChatEntry>().having((e) => e.voice, 'voice', isTrue));
+diff --git a/docs/architecture.md b/docs/architecture.md
+index c3afcee..7216147 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -157,7 +157,8 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart`
+    - **备份与网页**：`RemoteSessionTransfer` 通过 `session.transfer.*` 导入，`app/lib/remote/session_backup/backup_store.dart` 加密保存成功或待核对的部分结果。`RemoteDshWeb` 使用当前 Noise 的 `dsh.web.open` 分配的 HTTPS 根地址，`app/lib/ui/remote/remote_web/` 按协议、主机与端口同源换票和导航；票据禁入 URL、日志或持久化。
+    - **已登录设备**：`packages/dsh_client/lib/src/device_hub_api.dart` 通过 `deviceHub/list`、`deviceHub/requestLogout` 与 `deviceHub/presence` 读取设备、请求各凭据签发者注销和订阅在线状态；同一 API 经 HTTP 或 `RemoteTunnelCarrier` 传输。端点缺失或远程隧道明确返回 `METHOD_NOT_ALLOWED` 时隐藏设备能力，本机/直连的同码错误以及权限、临时错误保持可见；注销不乐观删除行，未知结果及响应过大均不自动重放。取消订阅直接关闭本次逻辑流，重连由调用方决定。
+ 6. **语音 / 媒体 & 本地引擎生命周期**：
+-   - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
++    - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
++    - Android 唤醒监听由 `WakeListeningService` 持有麦克风和可停止的常驻通知，经 `dsh/voice` 的 `wake` PCM 流喂端侧解码器，不缓存 WAV；匹配后暂时释放麦克风，使用 `CompanionAssistantService` 的一次性票据，经非导出的 `EntryActivity` 与 `dsh/shortcuts` 打开当前对话。`MicArbiter` 确认其他录音关闭后才恢复监听和重置识别上下文。Flutter 推入通话页才确认打开；排队不延长唤醒请求的有效期。若锁屏或通话页未确认，使用限时的一次性通知，不代替用户解锁或点击；停止后旧请求失效。
+    - 媒体生成：`runtime/media/dsh-media/` ↔ `app/lib/state/media_generation.dart`。
+    - **本地引擎唯一事实源在原生层**（Android `RuntimeController.kt` / iOS `EngineChannel.swift` / OHOS `RuntimeController.ets`）；Dart `app/lib/runtime/runtime_state.dart` 仅镜像 `dsh/runtime/events`。Android 分层升级由 `RuntimeInstaller.kt` + `EngineUpgrade.kt`（`ENGINE_PATHS` 须与 `runtime/lib/rtbuild.py` 一致）事务替换引擎层并保留用户 `/root`。
+    - Android 本机启动的 `dsh` shim 与 Direct 主进程 preload 在 CLI 读 profile 前共用 `runtime/boot/local-web.mjs`，仅向 profile 末尾补入缺失的官方执行主机套件；本机 overlay 的 bridge row 同时启用 `appExecHosts`。普通 web profile 保留已有套件顺序和其他字段；安全模式仍由官方初始化器重建隔离的救援 profile，再执行同一追加步骤。启动准备不受 boot cache 开关影响。
+diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeListeningService.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeListeningService.kt
+new file mode 100644
+index 0000000..39243a8
+--- /dev/null
++++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeListeningService.kt
+@@ -0,0 +1,317 @@
++package io.github.ccch1mneyyy.dsh_app.voice
++
++import android.Manifest
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.app.Service
++import android.content.Context
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.content.pm.ServiceInfo
++import android.os.Build
++import android.os.Handler
++import android.os.IBinder
++import android.os.Looper
++import android.os.PowerManager
++import android.os.SystemClock
++import io.github.ccch1mneyyy.dsh_app.MainActivity
++import io.github.ccch1mneyyy.dsh_app.R
++import io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistant
++import io.github.ccch1mneyyy.dsh_app.companion.CompanionAssistantService
++import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
++import io.github.ccch1mneyyy.dsh_app.nativemedia.MicArbiter
++import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
++
++/** Owns the microphone independently of the Activity while the user has armed listening. */
++class WakeListeningService : Service() {
++    private val main = Handler(Looper.getMainLooper())
++    private val holder = MicArbiter.Holder { pauseMic() }
++    private var wakeLock: PowerManager.WakeLock? = null
++    @Volatile private var recorder: WavRecorder? = null
++    private var unlistenIdle: (() -> Unit)? = null
++    private var handoffUntil = 0L
++    private val tryResume = Runnable { resumeMic() }
++    private var awaitingEntry: Long? = null
++    private var notificationTicket: Long? = null
++    private var fallbackIntent: PendingIntent? = null
++    private val notifyIfUnopened = Runnable {
++        awaitingEntry?.let { notifyWake(it) }
++    }
++
++    override fun onBind(intent: Intent?): IBinder? = null
++
++    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        when (intent?.action) {
++            START -> {
++                try {
++                    val notification = notification()
++                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
++                    } else startForeground(NOTIFICATION_ID, notification)
++                    val request = pending
++                    pending = null
++                    if (request == null) {
++                        if (active !== this) stopSelf(startId)
++                    } else {
++                        active = this
++                        callbacks = request
++                        request.started(startMic())
++                        if (recorder == null) end("mic_unavailable")
++                        else unlistenIdle = MicArbiter.onIdle(::scheduleResume)
++                    }
++                } catch (_: RuntimeException) {
++                    pending?.started?.invoke(false)
++                    pending = null
++                    end("foreground_failed")
++                }
++            }
++            STOP -> end("stopped")
++            else -> stopSelf(startId)
++        }
++        // Do not silently re-arm after Android kills the process.
++        return START_NOT_STICKY
++    }
++
++    private fun startMic(): Boolean {
++        if (!MicArbiter.acquireIfIdle(holder)) return false
++        return try {
++            val power = getSystemService(PowerManager::class.java)
++            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:wake-word").apply {
++                setReferenceCounted(false)
++                acquire()
++            }
++            lateinit var capture: WavRecorder
++            capture = WavRecorder(
++                maxSeconds = null,
++                onLevel = {},
++                onLimit = {},
++                onError = { main.post { if (recorder === capture) end("mic_failed") } },
++                isCurrentCapture = { recorder === capture },
++                pcmSource = "wake",
++                retainAudio = false,
++            )
++            recorder = capture
++            if (capture.start()) true else {
++                releaseMic()
++                false
++            }
++        } catch (_: RuntimeException) {
++            releaseMic()
++            false
++        }
++    }
++
++    private fun releaseMic() {
++        val capture = recorder
++        recorder = null
++        capture?.discard()
++        wakeLock?.let { if (it.isHeld) it.release() }
++        wakeLock = null
++        MicArbiter.release(holder)
++    }
++
++    private fun pauseMic() {
++        if (recorder == null) return
++        releaseMic()
++        callbacks?.captureChanged?.invoke(false)
++    }
++
++    private fun scheduleResume() {
++        main.removeCallbacks(tryResume)
++        main.postDelayed(tryResume, (handoffUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
++    }
++
++    private fun resumeMic() {
++        if (active !== this || recorder != null || !MicArbiter.idle) return
++        if (!CompanionAssistant.selected(this) || StreamingPcm.current("wake") == null) {
++            end("stopped")
++        } else if (startMic()) {
++            callbacks?.captureChanged?.invoke(true)
++        } else {
++            end("mic_unavailable")
++        }
++    }
++
++    private fun stopListening() {
++        unlistenIdle?.invoke()
++        unlistenIdle = null
++        main.removeCallbacks(tryResume)
++        clearWakeRequest()
++        releaseMic()
++    }
++
++    private fun clearWakeRequest() {
++        main.removeCallbacks(notifyIfUnopened)
++        awaitingEntry = null
++        notificationTicket = null
++        fallbackIntent?.cancel()
++        fallbackIntent = null
++        getSystemService(NotificationManager::class.java).cancel(WAKE_NOTIFICATION_ID)
++    }
++
++    private fun notifyWake(detectedAt: Long): Boolean {
++        val manager = getSystemService(NotificationManager::class.java)
++        if (!manager.areNotificationsEnabled()) return false
++        val title = AppStrings.get(this, R.string.wake_detected_title)
++        manager.createNotificationChannel(NotificationChannel(WAKE_CHANNEL, title, NotificationManager.IMPORTANCE_DEFAULT))
++        if (manager.getNotificationChannel(WAKE_CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) return false
++        return try {
++            val open = PendingIntent.getActivity(
++                this, WAKE_NOTIFICATION_ID, EntryActivity.wakeNotification(this, detectedAt),
++                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_CANCEL_CURRENT,
++            )
++            fallbackIntent = open
++            notificationTicket = detectedAt
++            manager.notify(WAKE_NOTIFICATION_ID, Notification.Builder(this, WAKE_CHANNEL)
++                .setSmallIcon(R.drawable.ic_stat_dsh)
++                .setContentTitle(title)
++                .setContentText(AppStrings.get(this, R.string.wake_detected_tap))
++                .setContentIntent(open)
++                .setVisibility(Notification.VISIBILITY_PRIVATE)
++                .setAutoCancel(true)
++                .setOnlyAlertOnce(true)
++                .setTimeoutAfter(FALLBACK_TTL_MS)
++                .build())
++            callbacks?.needsTap?.invoke()
++            true
++        } catch (_: RuntimeException) {
++            notificationTicket = null
++            fallbackIntent?.cancel()
++            fallbackIntent = null
++            false
++        }
++    }
++
++    private fun end(reason: String) {
++        stopListening()
++        if (active === this) {
++            active = null
++            val cb = callbacks
++            callbacks = null
++            cb?.stopped?.invoke(reason)
++        }
++        stopForeground(STOP_FOREGROUND_REMOVE)
++        stopSelf()
++    }
++
++    override fun onTaskRemoved(rootIntent: Intent?) {
++        end("task_removed")
++        super.onTaskRemoved(rootIntent)
++    }
++
++    override fun onDestroy() {
++        stopListening()
++        if (active === this) {
++            active = null
++            val cb = callbacks
++            callbacks = null
++            cb?.stopped?.invoke("destroyed")
++        }
++        super.onDestroy()
++    }
++
++    private fun notification(): Notification {
++        val manager = getSystemService(NotificationManager::class.java)
++        val title = AppStrings.get(this, R.string.wake_listening_title)
++        manager.createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW))
++        check(manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE)
++        val stop = PendingIntent.getService(
++            this, NOTIFICATION_ID, Intent(this, WakeListeningService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE,
++        )
++        return Notification.Builder(this, CHANNEL)
++            .setSmallIcon(R.drawable.ic_stat_dsh)
++            .setContentTitle(title)
++            .setContentText(AppStrings.get(this, R.string.wake_listening_status))
++            .setVisibility(Notification.VISIBILITY_PRIVATE)
++            .setOngoing(true)
++            .addAction(Notification.Action.Builder(null, AppStrings.get(this, R.string.wake_listening_stop), stop).build())
++            .build()
++    }
++
++    companion object {
++        private const val CHANNEL = "dsh-wake-word"
++        private const val WAKE_CHANNEL = "dsh-wake-detected"
++        private const val NOTIFICATION_ID = 3100
++        private const val WAKE_NOTIFICATION_ID = 3101
++        private const val FALLBACK_TTL_MS = 60_000L
++        private const val START = "wake_start"
++        private const val STOP = "wake_stop"
++        private class Callbacks(
++            val started: (Boolean) -> Unit,
++            val stopped: (String) -> Unit,
++            val captureChanged: (Boolean) -> Unit,
++            val needsTap: () -> Unit,
++        )
++        private var active: WakeListeningService? = null
++        private var pending: Callbacks? = null
++        private var callbacks: Callbacks? = null
++
++        // All control operations run on the main thread, through VoicePlugin.
++        internal fun start(context: Context, started: (Boolean) -> Unit, stopped: (String) -> Unit,
++                           captureChanged: (Boolean) -> Unit, needsTap: () -> Unit) {
++            if (!MainActivity.inForeground || !CompanionAssistant.selected(context) || active != null || pending != null ||
++                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
++                StreamingPcm.current("wake") == null
++            ) return started(false)
++            pending = Callbacks(started, stopped, captureChanged, needsTap)
++            try {
++                if (context.startForegroundService(Intent(context, WakeListeningService::class.java).setAction(START)) != null) return
++            } catch (_: RuntimeException) {}
++            pending = null
++            started(false)
++        }
++
++        internal fun stop() {
++            val request = pending
++            pending = null
++            request?.started?.invoke(false)
++            active?.end("stopped")
++        }
++
++        internal fun matched(): String {
++            val service = active?.takeIf { it.recorder != null } ?: return "blocked"
++            val detectedAt = SystemClock.elapsedRealtime()
++            val notificationTicket = service.notificationTicket
++            if (notificationTicket != null && detectedAt - notificationTicket in 0L until FALLBACK_TTL_MS) return "notification"
++            service.clearWakeRequest()
++            // Allow the assistant route to open its recorder before competing for the mic again.
++            service.handoffUntil = detectedAt + 10_000L
++            service.pauseMic()
++            service.awaitingEntry = detectedAt
++            val requested = CompanionAssistantService.requestWakeCall(detectedAt)
++            val outcome = if (requested) {
++                service.main.postDelayed(service.notifyIfUnopened, 3_000L)
++                "assistant"
++            } else {
++                service.handoffUntil = detectedAt + 1_000L
++                service.awaitingEntry = null
++                if (service.notifyWake(detectedAt)) "notification" else "blocked"
++            }
++            service.scheduleResume()
++            return outcome
++        }
++
++        internal fun isWakeEntryPending(detectedAt: Long): Boolean =
++            active?.awaitingEntry == detectedAt && ShortcutsPlugin.wakeFresh(detectedAt)
++
++        internal fun acknowledgeWakeEntry(detectedAt: Long): Boolean {
++            if (!isWakeEntryPending(detectedAt)) return false
++            val service = active?.takeIf { it.awaitingEntry == detectedAt } ?: return false
++            service.clearWakeRequest()
++            return true
++        }
++
++        internal fun takeWakeNotification(ticket: Long, openedAt: Long): Boolean {
++            val service = active?.takeIf { it.notificationTicket == ticket } ?: return false
++            service.clearWakeRequest()
++            if (openedAt - ticket !in 0L until FALLBACK_TTL_MS) return false
++            service.awaitingEntry = openedAt
++            service.handoffUntil = openedAt + 10_000L
++            service.pauseMic()
++            service.scheduleResume()
++            return true
++        }
++    }
++}
+diff --git a/app/lib/state/wake_listening_state.dart b/app/lib/state/wake_listening_state.dart
+new file mode 100644
+index 0000000..d20bf7e
+--- /dev/null
++++ b/app/lib/state/wake_listening_state.dart
+@@ -0,0 +1,234 @@
++import 'dart:async';
++import 'dart:typed_data';
++
++import 'package:flutter/services.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../voice/call_wake_phrase.dart';
++import '../voice/native_trial.dart';
++import '../voice/streaming_asr.dart';
++import '../voice/streaming_pcm.dart';
++import '../voice/voice_bridge.dart';
++import '../voice/voice_platform_events.dart';
++import 'streaming_asr_model_state.dart';
++import 'ui_mode_state.dart';
++
++enum WakeListeningStatus { off, starting, listening, paused, stopping, needsModel, permission, unavailable, launchBlocked }
++
++bool wakeListeningArmed(WakeListeningStatus status) => switch (status) {
++  WakeListeningStatus.starting || WakeListeningStatus.listening || WakeListeningStatus.paused || WakeListeningStatus.launchBlocked => true,
++  _ => false,
++};
++
++final wakeListeningProvider = NotifierProvider<WakeListeningController, WakeListeningStatus>(WakeListeningController.new);
++
++final wakeSettingsCopyProvider = FutureProvider.autoDispose<Map<String, String>>((ref) async {
++  return await const MethodChannel('dsh/voice').invokeMapMethod<String, String>('wakeSettingsCopy', {'phrase': callWakePhrase}) ?? const {};
++}, retry: (_, _) => null);
++
++Future<bool> wakeEntryPending(int at) async {
++  try {
++    return await const MethodChannel('dsh/voice').invokeMethod<bool>('wakeEntryPending', {'at': at}) == true;
++  } on PlatformException {
++    return false;
++  } on MissingPluginException {
++    return false;
++  }
++}
++
++Future<void> wakeEntryOpened(int at) async {
++  try {
++    await const MethodChannel('dsh/voice').invokeMethod<bool>('wakeEntryOpened', {'at': at});
++  } on PlatformException {
++    // The native fallback stays armed if the acknowledgement could not be delivered.
++  } on MissingPluginException {
++    // The wake bridge is Android-only.
++  }
++}
++
++class WakeListeningController extends Notifier<WakeListeningStatus> {
++  _WakeListening? _run;
++
++  @override
++  WakeListeningStatus build() {
++    ref.onDispose(() => _run?.finish());
++    ref.listen(streamingAsrModelProvider.select((value) => value.status), (_, next) {
++      if (next == StreamingAsrModelStatus.deleting) stop();
++    });
++    ref.listen(uiModeProvider.select((value) => value.web), (_, web) {
++      if (web) stop();
++    });
++    return WakeListeningStatus.off;
++  }
++
++  void stop() {
++    if (_run case final run?) {
++      state = WakeListeningStatus.stopping;
++      run.finish();
++    }
++  }
++
++  Future<void> start() async {
++    if (_run != null || ref.read(uiModeProvider).web) return;
++    final run = _run = _WakeListening((status) {
++      if (ref.mounted && state != WakeListeningStatus.stopping) state = status;
++    });
++    state = WakeListeningStatus.starting;
++    var end = WakeListeningStatus.off;
++    try {
++      final store = await ref.read(streamingAsrModelStoreProvider.future);
++      final model = await store.installed();
++      if (run.done) return;
++      if (model == null || store.trial.blocked()) {
++        end = WakeListeningStatus.needsModel;
++        return;
++      }
++      final permission = await MethodChannelVoiceBridge().requestPermission();
++      if (run.done) return;
++      if (permission != VoicePermission.granted) {
++        end = WakeListeningStatus.permission;
++        return;
++      }
++      if (!await run.start(model, store.trial)) {
++        end = run.done ? await run.finished : WakeListeningStatus.unavailable;
++        return;
++      }
++      if (!run.done && ref.mounted) state = WakeListeningStatus.listening;
++      end = await run.finished;
++    } catch (_) {
++      if (!run.done) end = WakeListeningStatus.unavailable;
++    } finally {
++      try {
++        await run.close();
++      } catch (_) {
++        end = WakeListeningStatus.unavailable;
++      }
++      _run = null;
++      if (ref.mounted) state = end;
++    }
++  }
++}
++
++class _WakeListening {
++  _WakeListening(this.onStatus);
++
++  final void Function(WakeListeningStatus status) onStatus;
++  static const _channel = MethodChannel('dsh/voice');
++  final _pcm = StreamingPcmCapture();
++  final _asr = StreamingAsr();
++  final _finished = Completer<WakeListeningStatus>();
++  StreamSubscription<dynamic>? _native;
++  StreamSubscription<Uint8List>? _frames;
++  StreamSubscription<StreamingAsrEvent>? _words;
++  NativeTrial? _trial;
++  bool _proving = false;
++  bool _requested = false;
++  bool _matching = false;
++  bool _paused = false;
++  int _captureChange = 0;
++
++  bool get done => _finished.isCompleted;
++  Future<WakeListeningStatus> get finished => _finished.future;
++
++  void finish([WakeListeningStatus result = WakeListeningStatus.off]) {
++    if (!done) _finished.complete(result);
++  }
++
++  Future<bool> start(StreamingAsrModel model, NativeTrial trial) async {
++    _trial = trial;
++    _proving = !trial.proven;
++    if (_proving) trial.begin();
++    await _asr.start(model);
++    if (done) return false;
++    _native = voicePlatformEvents.listen((raw) {
++      if (raw is! Map) return;
++      if (raw['type'] == 'wakeCapture') {
++        unawaited(_captureChanged(raw['active'] == true));
++        return;
++      }
++      if (raw['type'] == 'wakeNeedsTap') {
++        if (!done) onStatus(WakeListeningStatus.launchBlocked);
++        return;
++      }
++      if (raw['type'] != 'wakeStopped') return;
++      switch (raw['reason']) {
++        case 'mic_unavailable' || 'mic_failed' || 'foreground_failed':
++          finish(WakeListeningStatus.unavailable);
++        default:
++          finish();
++      }
++    }, onError: (Object _) => finish(WakeListeningStatus.unavailable));
++    _frames = _pcm.frames.listen((frame) => unawaited(_feed(frame)), onError: (Object _) => finish(WakeListeningStatus.unavailable));
++    _words = _asr.events.listen((event) {
++      if (event is StreamingAsrFinal && matchesCallWakePhrase(event.text)) unawaited(_match());
++    });
++    await _pcm.start(StreamingPcmSource.wake);
++    if (done) return false;
++    _requested = true;
++    return await _channel.invokeMethod<bool>('wakeStart') == true;
++  }
++
++  Future<void> _feed(Uint8List frame) async {
++    if (done || _matching || _paused) return;
++    try {
++      await _asr.feed(frame);
++      if (_proving && !done) {
++        _trial?.passed();
++        _proving = false;
++      }
++    } catch (_) {
++      finish(WakeListeningStatus.unavailable);
++    }
++  }
++
++  Future<void> _match() async {
++    if (done || _matching || _paused) return;
++    _matching = true;
++    try {
++      final outcome = await _channel.invokeMethod<String>('wakeMatched');
++      if (!done && outcome != 'assistant') onStatus(WakeListeningStatus.launchBlocked);
++    } catch (_) {
++      finish(WakeListeningStatus.unavailable);
++    } finally {
++      _matching = false;
++    }
++  }
++
++  Future<void> _captureChanged(bool active) async {
++    if (done) return;
++    final change = ++_captureChange;
++    _paused = true;
++    if (!active) {
++      onStatus(WakeListeningStatus.paused);
++      return;
++    }
++    try {
++      await _asr.resetUtterance();
++      if (done || change != _captureChange) return;
++      _paused = false;
++      onStatus(WakeListeningStatus.listening);
++    } catch (_) {
++      finish(WakeListeningStatus.unavailable);
++    }
++  }
++
++  Future<void> close() async {
++    finish();
++    try {
++      if (_requested) await _channel.invokeMethod<void>('wakeStop');
++    } finally {
++      await _native?.cancel();
++      await _frames?.cancel();
++      await _words?.cancel();
++      try {
++        await _pcm.dispose();
++      } finally {
++        try {
++          await _asr.dispose();
++        } finally {
++          if (_proving) _trial?.dropped();
++        }
++      }
++    }
++  }
++}
+diff --git a/app/lib/voice/call_wake_phrase.dart b/app/lib/voice/call_wake_phrase.dart
+new file mode 100644
+index 0000000..654fdb0
+--- /dev/null
++++ b/app/lib/voice/call_wake_phrase.dart
+@@ -0,0 +1,5 @@
++const callWakePhrase = '大肥鱼';
++
++// Treat a finalized utterance as an invocation, not a mention in a sentence.
++bool matchesCallWakePhrase(String text) =>
++    text.replaceAll(RegExp(r'[\s，。！？、,.!?]'), '').replaceAll('魚', '鱼') == callWakePhrase;
+diff --git a/app/test/voice/call_wake_phrase_test.dart b/app/test/voice/call_wake_phrase_test.dart
+new file mode 100644
+index 0000000..f95b876
+--- /dev/null
++++ b/app/test/voice/call_wake_phrase_test.dart
+@@ -0,0 +1,16 @@
++import 'package:dsh_app/voice/call_wake_phrase.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++void main() {
++  test('accepts the standalone Chinese wake phrase with ASR formatting', () {
++    for (final text in ['大肥鱼', ' 大 肥 鱼。', '大肥魚！']) {
++      expect(matchesCallWakePhrase(text), isTrue, reason: text);
++    }
++  });
++
++  test('does not open a call for a mention or a near match', () {
++    for (final text in ['', '大飞鱼', '我想吃大肥鱼', '大肥鱼是什么', '大肥']) {
++      expect(matchesCallWakePhrase(text), isFalse, reason: text);
++    }
++  });
++}
