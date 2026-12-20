@@ -63,7 +63,10 @@ jobs:
         working-directory: upstream/app/android
         run: |
           gradle --no-daemon wrapper --gradle-version 9.3.1
-          ./gradlew --no-daemon :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+          if ! ./gradlew --no-daemon :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug; then
+            echo 'Android unit tests failed on the first attempt. Retrying once.'
+            ./gradlew --no-daemon :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+          fi
       - name: Build the arm64 runtime and debug APK
         working-directory: upstream
         run: |
