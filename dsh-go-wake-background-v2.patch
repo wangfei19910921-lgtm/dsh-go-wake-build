@@ -343,7 +343,6 @@ index 22b36a3..d3e008a 100644
      fun offer(value: Tap, frame: ShortArray, valid: () -> Boolean) {
          if (!current(value)) return
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt
-index 785744b..cace755 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/VoicePlugin.kt
 @@ -20,6 +20,8 @@ import io.flutter.plugin.common.EventChannel
@@ -372,7 +371,7 @@ index 785744b..cace755 100644
                      StreamingPcm.enable(source, id) { tap, bytes, valid -> main.post {
                          if (StreamingPcm.current(tap) && valid()) sink?.success(mapOf(
                              "type" to "pcm", "bytes" to bytes, "rate" to 16000,
-@@ -129,6 +132,27 @@ class VoicePlugin :
+@@ -129,6 +132,35 @@ class VoicePlugin :
                  } else return result.error("pcm-source", "invalid PCM source", null)
                  result.success(null)
              }
@@ -386,7 +385,15 @@ index 785744b..cace755 100644
 +                WakeListeningService.stop()
 +                result.success(null)
 +            }
-+            "wakeMatched" -> result.success(WakeListeningService.matched())
++            "wakeMatched" -> {
++                val outcome = WakeListeningService.matched()
++                android.util.Log.d("WakeDiag", "wakeMatched outcome=$outcome")
++                result.success(outcome)
++            }
++            "wakeDiag" -> {
++                android.util.Log.d("WakeDiag", call.arguments as? String ?: "")
++                result.success(null)
++            }
 +            "wakeSettingsCopy" -> result.success(mapOf(
 +                "title" to AppStrings.get(appContext, R.string.wake_settings_title, call.argument<String>("phrase") ?: ""),
 +                "hint" to AppStrings.get(appContext, R.string.wake_settings_hint),
@@ -400,7 +407,7 @@ index 785744b..cace755 100644
              "stop" -> stop(result)
              "cancel" -> {
                  releaseAll()
-@@ -380,6 +404,7 @@ class VoicePlugin :
+@@ -380,6 +412,7 @@ class VoicePlugin :
      }
  
      override fun onCancel(arguments: Any?) {
@@ -426,7 +433,7 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
  ) {
      private var record: AudioRecord? = null
      private var thread: Thread? = null
-@@ -80,12 +82,12 @@ class WavRecorder(
+@@ -80,12 +82,14 @@ class WavRecorder(
          val r = record ?: return
          val chunk = ShortArray(rate * 60 / 1000) // ~60 ms
          val bytes = ByteBuffer.allocate(chunk.size * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -435,13 +442,15 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
          val frames = PcmFrames(rate)
          var pcmTap: StreamingPcm.Tap? = null
          var captured = 0L
++        var wakeFrames = 0L
++        var wakePeak = 0
          while (running) {
 -            val tap = StreamingPcm.current("dictation")
 +            val tap = StreamingPcm.current(pcmSource)
              val n = try {
                  r.read(chunk, 0, chunk.size)
              } catch (error: RuntimeException) {
-@@ -98,15 +100,15 @@ class WavRecorder(
+@@ -98,15 +102,15 @@ class WavRecorder(
                  break
              }
              if (n == 0) continue
@@ -461,8 +470,19 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
              if (tap !== pcmTap) {
                  frames.reset()
                  pcmTap = tap
-@@ -114,7 +116,7 @@ class WavRecorder(
-             if (tap != null) frames.consume(chunk, take) { StreamingPcm.offer(tap, it, isCurrentCapture) }
+@@ -114,7 +118,17 @@ class WavRecorder(
+-            if (tap != null) frames.consume(chunk, take) { StreamingPcm.offer(tap, it, isCurrentCapture) }
++            if (tap != null) frames.consume(chunk, take) { frame ->
++                if (pcmSource == "wake") {
++                    wakeFrames++
++                    for (sample in frame) wakePeak = maxOf(wakePeak, kotlin.math.abs(sample.toInt()))
++                    if (wakeFrames == 1L || wakeFrames % 250L == 0L) {
++                        android.util.Log.d("WakeDiag", "native pcm frames=$wakeFrames peak=$wakePeak")
++                        wakePeak = 0
++                    }
++                }
++                StreamingPcm.offer(tap, frame, isCurrentCapture)
++            }
              captured += take
              onLevel(levelOf(sum, take))
 -            if (captured >= limit) {
@@ -861,10 +881,44 @@ index bc16a82..9f49c50 100644
          await _onShare(
            IncomingShare(
 diff --git a/app/lib/voice/streaming_asr.dart b/app/lib/voice/streaming_asr.dart
-index b224f01..d1d1b61 100644
+index b224f01..092bc8f 100644
 --- a/app/lib/voice/streaming_asr.dart
 +++ b/app/lib/voice/streaming_asr.dart
-@@ -98,6 +98,17 @@ class StreamingAsr {
+@@ -19,9 +19,14 @@ final class StreamingAsrPartial extends StreamingAsrEvent {
+ }
+ 
+ final class StreamingAsrFinal extends StreamingAsrEvent {
+-  const StreamingAsrFinal(super.text);
++  const StreamingAsrFinal(super.text, {this.endpoint, this.lastPartial = ''});
++
++  final StreamingAsrEndpoint? endpoint;
++  final String lastPartial;
+ }
+ 
++enum StreamingAsrEndpoint { decoder, pause }
++
+ /// A synchronous decoder owned exclusively by the recognition isolate.
+ abstract interface class StreamingAsrDecoder {
+   void feed(Float32List samples);
+@@ -57,7 +62,7 @@ class StreamingAsr {
+   bool get active => _active && _loadedRun == _run;
+ 
+   /// Replaces any previous recognition. Subscribe to [events] before feeding PCM.
+-  Future<void> start(StreamingAsrModel model) {
++  Future<void> start(StreamingAsrModel model, {bool wakeEndpoints = false}) {
+     if (_disposed) return Future.error(StateError('StreamingAsr is disposed'));
+     final run = ++_run;
+     return _enqueue(() async {
+@@ -68,7 +73,7 @@ class StreamingAsr {
+           if (!_disposed && result.run == _run) _events.add(result.event);
+         });
+       }
+-      await _worker!.request(_Start(run, model));
++      await _worker!.request(_Start(run, model, wakeEndpoints));
+       _loadedRun = run;
+       _active = true;
+     });
+@@ -98,6 +103,17 @@ class StreamingAsr {
      });
    }
  
@@ -882,7 +936,19 @@ index b224f01..d1d1b61 100644
    /// Flushes queued audio and emits its final text. Cancellation drops queued audio and results.
    /// Both forms release the stream and model before returning.
    Future<void> stop({bool finalize = true}) {
-@@ -152,6 +163,11 @@ class _Stop {
+@@ -137,9 +153,10 @@ class StreamingAsr {
+ }
+ 
+ class _Start {
+-  const _Start(this.run, this.model);
++  const _Start(this.run, this.model, this.wakeEndpoints);
+   final int run;
+   final StreamingAsrModel model;
++  final bool wakeEndpoints;
+ }
+ 
+ class _Feed {
+@@ -152,6 +169,11 @@ class _Stop {
    final bool finalize;
  }
  
@@ -894,17 +960,132 @@ index b224f01..d1d1b61 100644
  class _Result {
    const _Result(this.run, this.event);
    final int run;
-@@ -288,6 +304,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -247,12 +269,23 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+   StreamingAsrDecoder? decoder;
+   var run = 0;
+   var previous = '';
++  var wakeEndpoints = false;
++  var wakeCandidate = '';
++  int? quietSamples;
++  const wakePauseSamples = 6720; // 420 ms at 16 kHz.
++  const quietRms = 200; // PCM16 amplitude, about -44 dBFS.
++
++  void clearUtterance() {
++    previous = '';
++    wakeCandidate = '';
++    quietSamples = null;
++  }
+ 
+   void release() {
+     final current = decoder;
+     decoder = null;
+     current?.close();
+-    previous = '';
++    clearUtterance();
+   }
+ 
+   replies.send(commands.sendPort);
+@@ -263,19 +296,50 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+           release();
+           decoder = createDecoder(command.model);
+           run = command.run;
++          wakeEndpoints = command.wakeEndpoints;
+         case _Feed():
+           final bytes = command.pcm.materialize().asByteData();
+           final samples = Float32List(bytes.lengthInBytes ~/ 2);
++          var energy = 0;
+           for (var i = 0; i < samples.length; i++) {
+-            samples[i] = bytes.getInt16(i * 2, Endian.little) / 32768.0;
++            final sample = bytes.getInt16(i * 2, Endian.little);
++            samples[i] = sample / 32768.0;
++            if (wakeEndpoints) energy += sample * sample;
+           }
+           final current = decoder!;
+           current.feed(samples);
+           final text = current.text;
+-          if (current.isEndpoint) {
+-            if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
++          final endpoint = current.isEndpoint;
++          if (wakeEndpoints) {
++            final voiced = energy > samples.length * quietRms * quietRms;
++            final quiet = quietSamples;
++            if (voiced) {
++              quietSamples = 0;
++            } else if (quiet != null) {
++              quietSamples = quiet + samples.length;
++            } else if (text.isNotEmpty) {
++              quietSamples = 0;
++            }
++            // An empty hypothesis during silence can precede an empty final.
++            if (text.isNotEmpty || (voiced && !endpoint)) wakeCandidate = text;
++          }
++          final pause = !endpoint && (quietSamples ?? 0) >= wakePauseSamples && wakeCandidate.isNotEmpty;
++          if (endpoint || pause) {
++            if (wakeEndpoints) {
++              // Decode any buffered speech before accepting a hypothesis at the pause.
++              if (pause) current.finish();
++              if (current.text.isNotEmpty || wakeCandidate.isNotEmpty || quietSamples != null) {
++                replies.send(_Result(run, StreamingAsrFinal(
++                  current.text,
++                  endpoint: pause ? StreamingAsrEndpoint.pause : StreamingAsrEndpoint.decoder,
++                  lastPartial: wakeCandidate,
++                )));
++              }
++            } else if (text.isNotEmpty) {
++              replies.send(_Result(run, StreamingAsrFinal(text)));
++            }
+             current.reset();
+-            previous = '';
++            clearUtterance();
+           } else if (text != previous) {
+             replies.send(_Result(run, StreamingAsrPartial(text)));
+             previous = text;
+@@ -288,6 +352,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
              if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
            }
            release();
 +        case _Reset():
 +          decoder!.reset();
-+          previous = '';
++          clearUtterance();
 +          run = command.run;
        }
        replies.send(const _Done());
      } catch (error, stack) {
+@@ -336,8 +404,9 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+ 
+   _SherpaDecoder._(this._recognizer, this._stream);
+   final sherpa.OnlineRecognizer _recognizer;
+-  final sherpa.OnlineStream _stream;
++  sherpa.OnlineStream _stream;
+   var _text = '';
++  var _inputFinished = false;
+ 
+   @override
+   void feed(Float32List samples) {
+@@ -360,7 +429,14 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+   bool get isEndpoint => _recognizer.isEndpoint(_stream);
+   @override
+   void reset() {
+-    _recognizer.reset(_stream);
++    if (_inputFinished) {
++      final finished = _stream;
++      _stream = _recognizer.createStream();
++      finished.free();
++      _inputFinished = false;
++    } else {
++      _recognizer.reset(_stream);
++    }
+     _text = '';
+   }
+ 
+@@ -368,6 +444,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+   void finish() {
+     _stream.acceptWaveform(samples: Float32List(4800), sampleRate: 16000);
+     _stream.inputFinished();
++    _inputFinished = true;
+     _decode();
+   }
+ 
 diff --git a/app/lib/voice/streaming_pcm.dart b/app/lib/voice/streaming_pcm.dart
 index 25663fe..4219074 100644
 --- a/app/lib/voice/streaming_pcm.dart
@@ -1276,10 +1457,10 @@ index 0000000..39243a8
 +}
 diff --git a/app/lib/state/wake_listening_state.dart b/app/lib/state/wake_listening_state.dart
 new file mode 100644
-index 0000000..d20bf7e
+index 0000000..a537032
 --- /dev/null
 +++ b/app/lib/state/wake_listening_state.dart
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,262 @@
 +import 'dart:async';
 +
 +import 'package:flutter/services.dart';
@@ -1407,6 +1588,7 @@ index 0000000..d20bf7e
 +  bool _matching = false;
 +  bool _paused = false;
 +  int _captureChange = 0;
++  int _receivedFrames = 0;
 +
 +  bool get done => _finished.isCompleted;
 +  Future<WakeListeningStatus> get finished => _finished.future;
@@ -1419,7 +1601,7 @@ index 0000000..d20bf7e
 +    _trial = trial;
 +    _proving = !trial.proven;
 +    if (_proving) trial.begin();
-+    await _asr.start(model);
++    await _asr.start(model, wakeEndpoints: true);
 +    if (done) return false;
 +    _native = voicePlatformEvents.listen((raw) {
 +      if (raw is! Map) return;
@@ -1439,14 +1621,42 @@ index 0000000..d20bf7e
 +          finish();
 +      }
 +    }, onError: (Object _) => finish(WakeListeningStatus.unavailable));
-+    _frames = _pcm.frames.listen((frame) => unawaited(_feed(frame)), onError: (Object _) => finish(WakeListeningStatus.unavailable));
-+    _words = _asr.events.listen((event) {
-+      if (event is StreamingAsrFinal && matchesCallWakePhrase(event.text)) unawaited(_match());
-+    });
++    _frames = _pcm.frames.listen((frame) {
++      final count = ++_receivedFrames;
++      if (count == 1 || count % 250 == 0) unawaited(_diag('dart pcm frames=$count'));
++      unawaited(_feed(frame));
++    }, onError: (Object _) => finish(WakeListeningStatus.unavailable));
++    _words = _asr.events.listen(_onWords);
 +    await _pcm.start(StreamingPcmSource.wake);
 +    if (done) return false;
 +    _requested = true;
 +    return await _channel.invokeMethod<bool>('wakeStart') == true;
++  }
++
++  void _onWords(StreamingAsrEvent event) {
++    if (done || _matching || _paused) return;
++    switch (event) {
++      case StreamingAsrPartial():
++        unawaited(_diag('asr partial text="${event.text}"'));
++      case StreamingAsrFinal():
++        unawaited(_diag('asr final text="${event.text}"'));
++        final text = event.text.isNotEmpty ? event.text : event.lastPartial;
++        final matched = matchesCallWakePhrase(text);
++        if (event.endpoint case final endpoint?) {
++          unawaited(_diag('endpoint kind=${endpoint.name} text="$text" matched=$matched'));
++        }
++        if (matched) unawaited(_match());
++    }
++  }
++
++  static Future<void> _diag(String message) async {
++    try {
++      await _channel.invokeMethod<void>('wakeDiag', message);
++    } on PlatformException {
++      // Diagnostics must not interrupt listening.
++    } on MissingPluginException {
++      // The wake bridge is Android-only.
++    }
 +  }
 +
 +  Future<void> _feed(Uint8List frame) async {
@@ -1526,11 +1736,14 @@ index 0000000..654fdb0
 +    text.replaceAll(RegExp(r'[\s，。！？、,.!?]'), '').replaceAll('魚', '鱼') == callWakePhrase;
 diff --git a/app/test/voice/call_wake_phrase_test.dart b/app/test/voice/call_wake_phrase_test.dart
 new file mode 100644
-index 0000000..f95b876
+index 0000000..ecbbab0
 --- /dev/null
 +++ b/app/test/voice/call_wake_phrase_test.dart
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,141 @@
++import 'dart:typed_data';
++
 +import 'package:dsh_app/voice/call_wake_phrase.dart';
++import 'package:dsh_app/voice/streaming_asr.dart';
 +import 'package:flutter_test/flutter_test.dart';
 +
 +void main() {
@@ -1545,4 +1758,126 @@ index 0000000..f95b876
 +      expect(matchesCallWakePhrase(text), isFalse, reason: text);
 +    }
 +  });
++
++  test('keeps a partial-only wake phrase after 420 ms of quiet PCM', () async {
++    final (asr, events) = await _startAsr();
++    await asr.feed(_frame(1000));
++    await _feedQuiet(asr, 19);
++    await asr.feed(_frame(1));
++    expect(events.whereType<StreamingAsrPartial>().map((event) => event.text), [callWakePhrase, '']);
++    expect(events.whereType<StreamingAsrFinal>(), isEmpty);
++
++    await _feedQuiet(asr, 1);
++    final finalEvent = events.whereType<StreamingAsrFinal>().single;
++    expect(finalEvent.endpoint, StreamingAsrEndpoint.pause);
++    expect(finalEvent.text, isEmpty);
++    expect(finalEvent.lastPartial, callWakePhrase);
++  });
++
++  test('resumed speech restarts the pause and flushed text includes the continuation', () async {
++    final (asr, events) = await _startAsr();
++    await asr.feed(_frame(1000));
++    await _feedQuiet(asr, 15);
++    await asr.feed(_frame(2000));
++    await _feedQuiet(asr, 20);
++    expect(events.whereType<StreamingAsrFinal>(), isEmpty);
++
++    await _feedQuiet(asr, 1);
++    final finalEvent = events.whereType<StreamingAsrFinal>().single;
++    expect(finalEvent.text, '大肥鱼是什么');
++    expect(matchesCallWakePhrase(finalEvent.text), isFalse);
++  });
++
++  test('decoder endpoints preserve finals and clear the candidate between utterances', () async {
++    final (asr, events) = await _startAsr();
++    await asr.feed(_frame(1000));
++    await asr.feed(_frame(4000));
++    await asr.feed(_frame(4000));
++    await asr.feed(_frame(3000));
++
++    final finals = events.whereType<StreamingAsrFinal>().toList();
++    expect(finals.map((event) => event.endpoint), List.filled(3, StreamingAsrEndpoint.decoder));
++    expect(finals.map((event) => event.text), ['', '', callWakePhrase]);
++    expect(finals.take(2).map((event) => event.lastPartial), [callWakePhrase, '']);
++  });
++
++  test('ordinary ASR still waits for its decoder endpoint', () async {
++    final (asr, events) = await _startAsr(wakeEndpoints: false);
++    await asr.feed(_frame(1000));
++    await _feedQuiet(asr, 21);
++    await asr.feed(_frame(4000));
++    expect(events.whereType<StreamingAsrFinal>(), isEmpty);
++    await asr.feed(_frame(3000));
++    expect(events.whereType<StreamingAsrFinal>().single.text, callWakePhrase);
++  });
++}
++
++Future<(StreamingAsr, List<StreamingAsrEvent>)> _startAsr({bool wakeEndpoints = true}) async {
++  final asr = StreamingAsr(createDecoder: _createDecoder);
++  final events = <StreamingAsrEvent>[];
++  final subscription = asr.events.listen(events.add);
++  addTearDown(() async {
++    await subscription.cancel();
++    await asr.dispose();
++  });
++  await asr.start(const StreamingAsrModel.system(), wakeEndpoints: wakeEndpoints);
++  return (asr, events);
++}
++
++Future<void> _feedQuiet(StreamingAsr asr, int frames) async {
++  final quiet = _frame(0);
++  for (var i = 0; i < frames; i++) {
++    await asr.feed(quiet);
++  }
++}
++
++Uint8List _frame(int sample) {
++  final frame = ByteData(640);
++  for (var i = 0; i < frame.lengthInBytes; i += 2) {
++    frame.setInt16(i, sample, Endian.little);
++  }
++  return frame.buffer.asUint8List();
++}
++
++StreamingAsrDecoder _createDecoder(StreamingAsrModel _) => _Decoder();
++
++class _Decoder implements StreamingAsrDecoder {
++  @override
++  var text = '';
++  @override
++  var isEndpoint = false;
++  var _flushedText = '';
++
++  @override
++  void feed(Float32List samples) {
++    switch ((samples.first * 32768).round()) {
++      case 1:
++        text = '';
++      case 1000:
++        text = callWakePhrase;
++      case 2000:
++        _flushedText = '大肥鱼是什么';
++      case 3000:
++        text = callWakePhrase;
++        isEndpoint = true;
++      case 4000:
++        text = '';
++        isEndpoint = true;
++    }
++  }
++
++  @override
++  void finish() {
++    text = _flushedText;
++  }
++
++  @override
++  void reset() {
++    text = '';
++    isEndpoint = false;
++    _flushedText = '';
++  }
++
++  @override
++  void close() {}
 +}
