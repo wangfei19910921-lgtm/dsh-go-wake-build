@@ -881,7 +881,7 @@ index bc16a82..9f49c50 100644
          await _onShare(
            IncomingShare(
 diff --git a/app/lib/voice/streaming_asr.dart b/app/lib/voice/streaming_asr.dart
-index b224f01..adfec16 100644
+index b224f01..6fc896d 100644
 --- a/app/lib/voice/streaming_asr.dart
 +++ b/app/lib/voice/streaming_asr.dart
 @@ -19,9 +19,14 @@ final class StreamingAsrPartial extends StreamingAsrEvent {
@@ -966,12 +966,13 @@ index b224f01..adfec16 100644
  class _Result {
    const _Result(this.run, this.event);
    final int run;
-@@ -247,12 +272,23 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -247,12 +272,24 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
    StreamingAsrDecoder? decoder;
    var run = 0;
    var previous = '';
 +  var wakeEndpoints = false;
 +  var wakeCandidate = '';
++  // Null until this utterance has a voiced frame.
 +  int? quietSamples;
 +  const wakePauseSamples = 6720; // 420 ms at 16 kHz.
 +  const quietRms = 200; // PCM16 amplitude, about -44 dBFS.
@@ -991,7 +992,7 @@ index b224f01..adfec16 100644
    }
  
    replies.send(commands.sendPort);
-@@ -263,19 +299,50 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -263,19 +300,50 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
            release();
            decoder = createDecoder(command.model);
            run = command.run;
@@ -1019,17 +1020,17 @@ index b224f01..adfec16 100644
 +              quietSamples = 0;
 +            } else if (quiet != null) {
 +              quietSamples = quiet + samples.length;
-+            } else if (text.isNotEmpty) {
-+              quietSamples = 0;
 +            }
 +            // An empty hypothesis during silence can precede an empty final.
 +            if (text.isNotEmpty || (voiced && !endpoint)) wakeCandidate = text;
 +          }
-+          final pause = !endpoint && (quietSamples ?? 0) >= wakePauseSamples && wakeCandidate.isNotEmpty;
++          final pause = !endpoint && (quietSamples ?? 0) >= wakePauseSamples;
 +          if (endpoint || pause) {
 +            if (wakeEndpoints) {
-+              // Decode any buffered speech before accepting a hypothesis at the pause.
-+              if (pause) current.finish();
++              // Flush buffered speech before publishing the final and resetting the stream.
++              if (pause || (quietSamples != null && text.isEmpty)) {
++                current.finish();
++              }
 +              if (current.text.isNotEmpty || wakeCandidate.isNotEmpty || quietSamples != null) {
 +                replies.send(_Result(run, StreamingAsrFinal(
 +                  current.text,
@@ -1046,7 +1047,7 @@ index b224f01..adfec16 100644
            } else if (text != previous) {
              replies.send(_Result(run, StreamingAsrPartial(text)));
              previous = text;
-@@ -288,6 +355,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -288,6 +356,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
              if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
            }
            release();
@@ -1057,7 +1058,7 @@ index b224f01..adfec16 100644
        }
        replies.send(const _Done());
      } catch (error, stack) {
-@@ -336,8 +407,9 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -336,8 +408,9 @@ class _SherpaDecoder implements StreamingAsrDecoder {
  
    _SherpaDecoder._(this._recognizer, this._stream);
    final sherpa.OnlineRecognizer _recognizer;
@@ -1068,7 +1069,7 @@ index b224f01..adfec16 100644
  
    @override
    void feed(Float32List samples) {
-@@ -360,7 +432,14 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -360,7 +433,14 @@ class _SherpaDecoder implements StreamingAsrDecoder {
    bool get isEndpoint => _recognizer.isEndpoint(_stream);
    @override
    void reset() {
@@ -1084,7 +1085,7 @@ index b224f01..adfec16 100644
      _text = '';
    }
  
-@@ -368,6 +447,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -368,6 +448,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
    void finish() {
      _stream.acceptWaveform(samples: Float32List(4800), sampleRate: 16000);
      _stream.inputFinished();
@@ -1742,10 +1743,10 @@ index 0000000..654fdb0
 +    text.replaceAll(RegExp(r'[\s，。！？、,.!?]'), '').replaceAll('魚', '鱼') == callWakePhrase;
 diff --git a/app/test/voice/call_wake_phrase_test.dart b/app/test/voice/call_wake_phrase_test.dart
 new file mode 100644
-index 0000000..c076f10
+index 0000000..717dfb6
 --- /dev/null
 +++ b/app/test/voice/call_wake_phrase_test.dart
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,169 @@
 +import 'dart:typed_data';
 +
 +import 'package:dsh_app/voice/call_wake_phrase.dart';
@@ -1778,6 +1779,31 @@ index 0000000..c076f10
 +    expect(finalEvent.endpoint, StreamingAsrEndpoint.pause);
 +    expect(finalEvent.text, isEmpty);
 +    expect(finalEvent.lastPartial, callWakePhrase);
++  });
++
++  test('flushes a wake phrase with no partials after 420 ms of quiet PCM', () async {
++    final (asr, events) = await _startAsr();
++    await asr.feed(_frame(5000));
++    await _feedQuiet(asr, 20);
++    expect(events, isEmpty);
++
++    await _feedQuiet(asr, 1);
++    final finalEvent = events.single as StreamingAsrFinal;
++    expect(finalEvent.endpoint, StreamingAsrEndpoint.pause);
++    expect(finalEvent.lastPartial, isEmpty);
++    expect(matchesCallWakePhrase(finalEvent.text), isTrue);
++  });
++
++  test('flushes a wake phrase with no partials at an early empty decoder endpoint', () async {
++    final (asr, events) = await _startAsr();
++    await asr.feed(_frame(5000));
++    expect(events, isEmpty);
++
++    await asr.feed(_frame(2));
++    final finalEvent = events.single as StreamingAsrFinal;
++    expect(finalEvent.endpoint, StreamingAsrEndpoint.decoder);
++    expect(finalEvent.lastPartial, isEmpty);
++    expect(matchesCallWakePhrase(finalEvent.text), isTrue);
 +  });
 +
 +  test('resumed speech restarts the pause and flushed text includes the continuation', () async {
@@ -1866,9 +1892,12 @@ index 0000000..c076f10
 +      case 3000:
 +        text = callWakePhrase;
 +        isEndpoint = true;
++      case 2:
 +      case 4000:
 +        text = '';
 +        isEndpoint = true;
++      case 5000:
++        _flushedText = callWakePhrase;
 +    }
 +  }
 +
