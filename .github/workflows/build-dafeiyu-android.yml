@@ -67,6 +67,29 @@ jobs:
             echo 'Android unit tests failed on the first attempt. Retrying once.'
             ./gradlew --no-daemon :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
           fi
+      - name: Update the Termux libtalloc pin for arm64
+        working-directory: upstream
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          path = Path("runtime/build-runtime.sh")
+          script = path.read_text(encoding="utf-8")
+          replacements = (
+              ('TALLOC_VERSION="2.5.0"', 'TALLOC_VERSION="2.6.0"'),
+              (
+                  "[libtalloc_2.5.0_aarch64.deb]=556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7",
+                  "[libtalloc_2.6.0_aarch64.deb]=9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d",
+              ),
+          )
+          for old, new in replacements:
+              pattern = rf"^([ \t]*){re.escape(old)}([ \t]*)$"
+              script, count = re.subn(pattern, rf"\g<1>{new}\g<2>", script, flags=re.MULTILINE)
+              if count != 1:
+                  raise SystemExit(f"{path}: expected one line with {old}, found {count}")
+          path.write_text(script, encoding="utf-8")
+          PY
       - name: Build the arm64 runtime and debug APK
         working-directory: upstream
         run: |
