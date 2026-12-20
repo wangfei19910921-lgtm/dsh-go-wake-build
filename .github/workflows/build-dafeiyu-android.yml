@@ -82,6 +82,13 @@ jobs:
             echo "generated and committed fixed debug.keystore"
           fi
           keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256"
+      - name: Pin libtalloc 2.6.0
+        working-directory: upstream
+        run: |
+          grep -rl '2.5.0' runtime tooling 2>/dev/null | head
+          sed -i 's/libtalloc_2\.5\.0/libtalloc_2.6.0/g; s/TALLOC_VERSION="2\.5\.0"/TALLOC_VERSION="2.6.0"/g; s/TALLOC_VERSION=2\.5\.0/TALLOC_VERSION=2.6.0/g' $(grep -rl 'libtalloc_2.5.0\|TALLOC_VERSION' runtime tooling 2>/dev/null) || true
+          sed -i -E 's/(TALLOC[^=]*SHA[^=]*=)"?[0-9a-f]{64}"?/\1"9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d"/g' $(grep -rl 'TALLOC' runtime tooling 2>/dev/null) || true
+          grep -rn 'libtalloc_2\|TALLOC' runtime tooling 2>/dev/null | head -20
       - name: Build the arm64 runtime and debug APK
         working-directory: upstream
         run: |
