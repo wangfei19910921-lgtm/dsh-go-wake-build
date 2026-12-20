@@ -881,7 +881,7 @@ index bc16a82..9f49c50 100644
          await _onShare(
            IncomingShare(
 diff --git a/app/lib/voice/streaming_asr.dart b/app/lib/voice/streaming_asr.dart
-index b224f01..092bc8f 100644
+index b224f01..adfec16 100644
 --- a/app/lib/voice/streaming_asr.dart
 +++ b/app/lib/voice/streaming_asr.dart
 @@ -19,9 +19,14 @@ final class StreamingAsrPartial extends StreamingAsrEvent {
@@ -900,16 +900,22 @@ index b224f01..092bc8f 100644
  /// A synchronous decoder owned exclusively by the recognition isolate.
  abstract interface class StreamingAsrDecoder {
    void feed(Float32List samples);
-@@ -57,7 +62,7 @@ class StreamingAsr {
-   bool get active => _active && _loadedRun == _run;
+@@ -36,9 +41,12 @@ typedef StreamingAsrDecoderFactory = StreamingAsrDecoder Function(StreamingAsrMo
  
-   /// Replaces any previous recognition. Subscribe to [events] before feeding PCM.
--  Future<void> start(StreamingAsrModel model) {
-+  Future<void> start(StreamingAsrModel model, {bool wakeEndpoints = false}) {
-     if (_disposed) return Future.error(StateError('StreamingAsr is disposed'));
-     final run = ++_run;
-     return _enqueue(() async {
-@@ -68,7 +73,7 @@ class StreamingAsr {
+ /// 16 kHz mono PCM16LE in; ordered hypotheses out. This does not start the microphone.
+ class StreamingAsr {
+-  StreamingAsr({StreamingAsrDecoderFactory createDecoder = _SherpaDecoder.new})
+-    : _createDecoder = createDecoder; // ignore: prefer_initializing_formals
++  StreamingAsr({
++    StreamingAsrDecoderFactory createDecoder = _SherpaDecoder.new,
++    this.wakeEndpoints = false,
++  }) : _createDecoder = createDecoder; // ignore: prefer_initializing_formals
+ 
++  final bool wakeEndpoints;
+   final StreamingAsrDecoderFactory _createDecoder;
+   final _events = StreamController<StreamingAsrEvent>.broadcast();
+   Future<void> _tail = Future.value();
+@@ -68,7 +76,7 @@ class StreamingAsr {
            if (!_disposed && result.run == _run) _events.add(result.event);
          });
        }
@@ -918,7 +924,7 @@ index b224f01..092bc8f 100644
        _loadedRun = run;
        _active = true;
      });
-@@ -98,6 +103,17 @@ class StreamingAsr {
+@@ -98,6 +106,17 @@ class StreamingAsr {
      });
    }
  
@@ -936,7 +942,7 @@ index b224f01..092bc8f 100644
    /// Flushes queued audio and emits its final text. Cancellation drops queued audio and results.
    /// Both forms release the stream and model before returning.
    Future<void> stop({bool finalize = true}) {
-@@ -137,9 +153,10 @@ class StreamingAsr {
+@@ -137,9 +156,10 @@ class StreamingAsr {
  }
  
  class _Start {
@@ -948,7 +954,7 @@ index b224f01..092bc8f 100644
  }
  
  class _Feed {
-@@ -152,6 +169,11 @@ class _Stop {
+@@ -152,6 +172,11 @@ class _Stop {
    final bool finalize;
  }
  
@@ -960,7 +966,7 @@ index b224f01..092bc8f 100644
  class _Result {
    const _Result(this.run, this.event);
    final int run;
-@@ -247,12 +269,23 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -247,12 +272,23 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
    StreamingAsrDecoder? decoder;
    var run = 0;
    var previous = '';
@@ -985,7 +991,7 @@ index b224f01..092bc8f 100644
    }
  
    replies.send(commands.sendPort);
-@@ -263,19 +296,50 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -263,19 +299,50 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
            release();
            decoder = createDecoder(command.model);
            run = command.run;
@@ -1040,7 +1046,7 @@ index b224f01..092bc8f 100644
            } else if (text != previous) {
              replies.send(_Result(run, StreamingAsrPartial(text)));
              previous = text;
-@@ -288,6 +352,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -288,6 +355,10 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
              if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
            }
            release();
@@ -1051,7 +1057,7 @@ index b224f01..092bc8f 100644
        }
        replies.send(const _Done());
      } catch (error, stack) {
-@@ -336,8 +404,9 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -336,8 +407,9 @@ class _SherpaDecoder implements StreamingAsrDecoder {
  
    _SherpaDecoder._(this._recognizer, this._stream);
    final sherpa.OnlineRecognizer _recognizer;
@@ -1062,7 +1068,7 @@ index b224f01..092bc8f 100644
  
    @override
    void feed(Float32List samples) {
-@@ -360,7 +429,14 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -360,7 +432,14 @@ class _SherpaDecoder implements StreamingAsrDecoder {
    bool get isEndpoint => _recognizer.isEndpoint(_stream);
    @override
    void reset() {
@@ -1078,7 +1084,7 @@ index b224f01..092bc8f 100644
      _text = '';
    }
  
-@@ -368,6 +444,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -368,6 +447,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
    void finish() {
      _stream.acceptWaveform(samples: Float32List(4800), sampleRate: 16000);
      _stream.inputFinished();
@@ -1457,7 +1463,7 @@ index 0000000..39243a8
 +}
 diff --git a/app/lib/state/wake_listening_state.dart b/app/lib/state/wake_listening_state.dart
 new file mode 100644
-index 0000000..a537032
+index 0000000..4fce8ea
 --- /dev/null
 +++ b/app/lib/state/wake_listening_state.dart
 @@ -0,0 +1,262 @@
@@ -1577,7 +1583,7 @@ index 0000000..a537032
 +  final void Function(WakeListeningStatus status) onStatus;
 +  static const _channel = MethodChannel('dsh/voice');
 +  final _pcm = StreamingPcmCapture();
-+  final _asr = StreamingAsr();
++  final _asr = StreamingAsr(wakeEndpoints: true);
 +  final _finished = Completer<WakeListeningStatus>();
 +  StreamSubscription<dynamic>? _native;
 +  StreamSubscription<Uint8List>? _frames;
@@ -1601,7 +1607,7 @@ index 0000000..a537032
 +    _trial = trial;
 +    _proving = !trial.proven;
 +    if (_proving) trial.begin();
-+    await _asr.start(model, wakeEndpoints: true);
++    await _asr.start(model);
 +    if (done) return false;
 +    _native = voicePlatformEvents.listen((raw) {
 +      if (raw is! Map) return;
@@ -1736,7 +1742,7 @@ index 0000000..654fdb0
 +    text.replaceAll(RegExp(r'[\s，。！？、,.!?]'), '').replaceAll('魚', '鱼') == callWakePhrase;
 diff --git a/app/test/voice/call_wake_phrase_test.dart b/app/test/voice/call_wake_phrase_test.dart
 new file mode 100644
-index 0000000..ecbbab0
+index 0000000..c076f10
 --- /dev/null
 +++ b/app/test/voice/call_wake_phrase_test.dart
 @@ -0,0 +1,141 @@
@@ -1813,14 +1819,14 @@ index 0000000..ecbbab0
 +}
 +
 +Future<(StreamingAsr, List<StreamingAsrEvent>)> _startAsr({bool wakeEndpoints = true}) async {
-+  final asr = StreamingAsr(createDecoder: _createDecoder);
++  final asr = StreamingAsr(createDecoder: _createDecoder, wakeEndpoints: wakeEndpoints);
 +  final events = <StreamingAsrEvent>[];
 +  final subscription = asr.events.listen(events.add);
 +  addTearDown(() async {
 +    await subscription.cancel();
 +    await asr.dispose();
 +  });
-+  await asr.start(const StreamingAsrModel.system(), wakeEndpoints: wakeEndpoints);
++  await asr.start(const StreamingAsrModel.system());
 +  return (asr, events);
 +}
 +
