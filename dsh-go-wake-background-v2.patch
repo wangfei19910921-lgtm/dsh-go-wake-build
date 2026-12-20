@@ -409,7 +409,6 @@ index 785744b..cace755 100644
          sink = null
      }
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt
-index c16517d..523518c 100644
 --- a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WavRecorder.kt
 @@ -21,11 +21,13 @@ import kotlin.math.sqrt
@@ -442,34 +441,27 @@ index c16517d..523518c 100644
              val n = try {
                  r.read(chunk, 0, chunk.size)
              } catch (error: RuntimeException) {
-@@ -98,15 +100,18 @@ class WavRecorder(
+@@ -98,15 +100,15 @@ class WavRecorder(
                  break
              }
              if (n == 0) continue
 -            val take = minOf(n.toLong(), limit - captured).toInt()
 -            bytes.clear()
--            var sum = 0.0
--            for (i in 0 until take) {
--                val s = chunk[i]
--                bytes.putShort(s)
--                sum += s.toDouble() * s
 +            val take = if (limit == null) n else minOf(n.toLong(), limit - captured).toInt()
-+            if (retainAudio) {
-+                bytes.clear()
-+                var sum = 0.0
-+                for (i in 0 until take) {
-+                    val s = chunk[i]
-+                    bytes.putShort(s)
-+                    sum += s.toDouble() * s
-+                }
-+                synchronized(pcm) { pcm.write(bytes.array(), 0, take * 2) }
-+                onLevel(levelOf(sum, take))
++            if (retainAudio) bytes.clear()
+             var sum = 0.0
+             for (i in 0 until take) {
+                 val s = chunk[i]
+-                bytes.putShort(s)
++                if (retainAudio) bytes.putShort(s)
+                 sum += s.toDouble() * s
              }
 -            synchronized(pcm) { pcm.write(bytes.array(), 0, take * 2) }
++            if (retainAudio) synchronized(pcm) { pcm.write(bytes.array(), 0, take * 2) }
              if (tap !== pcmTap) {
                  frames.reset()
                  pcmTap = tap
-@@ -114,7 +119,7 @@ class WavRecorder(
+@@ -114,7 +116,7 @@ class WavRecorder(
              if (tap != null) frames.consume(chunk, take) { StreamingPcm.offer(tap, it, isCurrentCapture) }
              captured += take
              onLevel(levelOf(sum, take))
