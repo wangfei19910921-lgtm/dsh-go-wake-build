@@ -51,7 +51,7 @@ jobs:
           sudo apt-get install -y fonts-noto-cjk-extra
           find /usr/share/fonts -iname '*NotoSansCJK*' | head -20
           sudo mkdir -p /usr/share/fonts/noto-cjk /usr/share/fonts/opentype/noto
-          for f in $(find /usr/share/fonts -iname 'NotoSansCJK*.ttc'); do sudo ln -sf "$f" "/usr/share/fonts/noto-cjk/$(basename $f)"; sudo ln -sf "$f" "/usr/share/fonts/opentype/noto/$(basename $f)"; done
+          for f in /usr/share/fonts/opentype/noto/NotoSansCJK*.ttc; do sudo ln -sf "$f" "/usr/share/fonts/noto-cjk/$(basename $f)"; done
           ls -la /usr/share/fonts/noto-cjk/ /usr/share/fonts/opentype/noto/
       - name: Run Flutter checks
         working-directory: upstream/app
