@@ -963,7 +963,7 @@ new file mode 100644
 index 0000000..39243a8
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeListeningService.kt
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,318 @@
 +package io.github.ccch1mneyyy.dsh_app.voice
 +
 +import android.Manifest
@@ -989,6 +989,7 @@ index 0000000..39243a8
 +import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 +import io.github.ccch1mneyyy.dsh_app.nativemedia.MicArbiter
 +import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
++import io.github.ccch1mneyyy.dsh_app.shortcuts.ShortcutsPlugin
 +
 +/** Owns the microphone independently of the Activity while the user has armed listening. */
 +class WakeListeningService : Service() {
