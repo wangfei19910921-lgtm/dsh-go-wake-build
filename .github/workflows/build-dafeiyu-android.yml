@@ -7,9 +7,10 @@ on:
     paths:
       - .github/workflows/build-dafeiyu-android.yml
       - dsh-go-wake-background-v2.patch
+      - debug.keystore
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -17,10 +18,11 @@ jobs:
     timeout-minutes: 120
     env:
       DSH_MAVEN_MIRRORS: '0'
+      DEBUG_CERT_SHA256: 'DA:95:50:69:B9:E5:A7:BD:B9:FF:83:08:4B:A1:98:73:36:85:92:33:B4:32:95:D7:0A:CB:C9:94:C7:5C:DA:09'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          persist-credentials: true
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ccch1mneyyy/dsh-Go
@@ -45,6 +47,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           gradle-version: '9.3.1'
+      - name: Use fixed debug signing key
+        shell: bash
+        run: |
+          # AGP can resolve its default debug keystore via XDG_CONFIG_HOME.
+          android_user_home="$RUNNER_TEMP/dsh-android"
+          keystore="$android_user_home/debug.keystore"
+          if [[ ! -f debug.keystore ]]; then
+            echo "::error::Missing debug.keystore in the repository root"
+            exit 1
+          fi
+          install -D -m 600 debug.keystore "$keystore"
+          digest=$(keytool -exportcert -keystore "$keystore" -storepass android -alias androiddebugkey | sha256sum)
+          digest=${digest%% *}
+          expected=${DEBUG_CERT_SHA256//:/}
+          if [[ ${digest^^} != "$expected" ]]; then
+            echo "::error::Unexpected signing certificate in $keystore (SHA-256 $digest, expected $DEBUG_CERT_SHA256)"
+            exit 1
+          fi
+          printf 'ANDROID_USER_HOME=%s\n' "$android_user_home" >> "$GITHUB_ENV"
+          printf 'Fixed debug keystore %s\nCertificate SHA-256 %s\n' "$keystore" "$DEBUG_CERT_SHA256"
       - name: Install test fonts
         run: |
           sudo apt-get update
@@ -64,24 +86,7 @@ jobs:
         working-directory: upstream/app/android
         run: |
           gradle --no-daemon wrapper --gradle-version 9.3.1
-          ./gradlew --no-daemon :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
-      - name: Use fixed debug signing key
-        run: |
-          mkdir -p ~/.android
-          if [ -f debug.keystore ]; then
-            cp debug.keystore ~/.android/debug.keystore
-            echo "using fixed debug.keystore from repo"
-          else
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            cp debug.keystore ~/.android/debug.keystore
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add debug.keystore
-            git commit -m "chore: add fixed debug signing keystore"
-            git push
-            echo "generated and committed fixed debug.keystore"
-          fi
-          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA256"
+          ./gradlew --no-daemon --console=plain :app:signingReport :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
       - name: Pin libtalloc 2.6.0
         working-directory: upstream
         run: |
@@ -95,6 +100,33 @@ jobs:
         run: |
           bash runtime/build-runtime.sh arm64-v8a
           bash tooling/build-apk.sh --debug --no-companion --no-star
+      - name: Verify the APK signing certificate
+        shell: bash
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          if [[ ! -x "$apksigner" ]]; then
+            echo "::error::apksigner was not found in Android SDK Build Tools"
+            exit 1
+          fi
+
+          shopt -s nullglob
+          apks=(upstream/app/build/app/outputs/flutter-apk/*arm64*debug*.apk)
+          if (( ${#apks[@]} == 0 )); then
+            echo "::error::No arm64 debug APK found"
+            exit 1
+          fi
+
+          expected=${DEBUG_CERT_SHA256//:/}
+          for apk in "${apks[@]}"; do
+            printf 'Verifying %s\n' "$apk"
+            report=$("$apksigner" verify --print-certs "$apk")
+            printf '%s\n' "$report"
+            digest=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' <<< "$report")
+            if [[ ${digest^^} != "$expected" ]]; then
+              echo "::error::Unexpected signing certificate in $apk (expected SHA-256 $DEBUG_CERT_SHA256)"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dsh-go-dafeiyu-arm64-debug
