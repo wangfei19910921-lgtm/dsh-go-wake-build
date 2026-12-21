@@ -122,7 +122,7 @@ jobs:
             printf 'Verifying %s\n' "$apk"
             report=$("$apksigner" verify --print-certs "$apk")
             printf '%s\n' "$report"
-            digest=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64}|([[:xdigit:]]{2}:){31}[[:xdigit:]]{2})$/\1/p' <<< "$report")
+            digest=$(sed -nE 's/^(Signer #[0-9]+ certificate|V2 Signer: certificate) SHA-256 digest: ([[:xdigit:]]{64}|([[:xdigit:]]{2}:){31}[[:xdigit:]]{2})$/\2/p' <<< "$report")
             digest=${digest//:/}
             if [[ "${digest,,}" != "${expected,,}" ]]; then
               echo "::error::Unexpected signing certificate in $apk (expected SHA-256 $DEBUG_CERT_SHA256)"
