@@ -60,8 +60,9 @@ jobs:
           install -D -m 600 debug.keystore "$keystore"
           digest=$(keytool -exportcert -keystore "$keystore" -storepass android -alias androiddebugkey | sha256sum)
           digest=${digest%% *}
+          digest=${digest//:/}
           expected=${DEBUG_CERT_SHA256//:/}
-          if [[ ${digest^^} != "$expected" ]]; then
+          if [[ "${digest,,}" != "${expected,,}" ]]; then
             echo "::error::Unexpected signing certificate in $keystore (SHA-256 $digest, expected $DEBUG_CERT_SHA256)"
             exit 1
           fi
@@ -121,8 +122,9 @@ jobs:
             printf 'Verifying %s\n' "$apk"
             report=$("$apksigner" verify --print-certs "$apk")
             printf '%s\n' "$report"
-            digest=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' <<< "$report")
-            if [[ ${digest^^} != "$expected" ]]; then
+            digest=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64}|([[:xdigit:]]{2}:){31}[[:xdigit:]]{2})$/\1/p' <<< "$report")
+            digest=${digest//:/}
+            if [[ "${digest,,}" != "${expected,,}" ]]; then
               echo "::error::Unexpected signing certificate in $apk (expected SHA-256 $DEBUG_CERT_SHA256)"
               exit 1
             fi
