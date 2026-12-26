@@ -3635,3 +3635,73 @@ index a863192f205b207e600e495747f52a96d246af5a..cc1cb083acd344008a92350d0346b8c1
 +
    /// [still]: the system asks for less motion. [opened] runs on the page's first frame.
    Future<(FakeAudio, FakeConversation)> pumpCall(
+diff --git a/app/lib/ui/chat/widgets/activity_strip.dart b/app/lib/ui/chat/widgets/activity_strip.dart
+index 1dd38f05c8a77b633d6e42eb6292148017286518..d4a09bad0caa8ad9a21acdb1d26ddfad34eb27b8 100644
+--- a/app/lib/ui/chat/widgets/activity_strip.dart
++++ b/app/lib/ui/chat/widgets/activity_strip.dart
+@@ -441,5 +441,6 @@ class _Line extends StatelessWidget {
+       switchInCurve: isDesktop ? const Interval(0.45, 1.0, curve: AppMotion.enter) : Curves.linear,
+       switchOutCurve: isDesktop ? const Interval(0.62, 1.0, curve: Curves.easeOut) : Curves.linear,
+-      transitionBuilder: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
++      transitionBuilder: !kIsWeb &&
++              (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android)
+           ? _fade
+           : AnimatedSwitcher.defaultTransitionBuilder,
+diff --git a/app/lib/ui/common/fluid_bits.dart b/app/lib/ui/common/fluid_bits.dart
+index aac1e53c4ddda041f4d103ea6bcb6d0c2d878a5f..166b205e38c146769e33d9d6e50ee9e855bf1711 100644
+--- a/app/lib/ui/common/fluid_bits.dart
++++ b/app/lib/ui/common/fluid_bits.dart
+@@ -182,4 +182,8 @@ class FluidTextSwap extends StatelessWidget {
+       Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]);
+
++  // A label can recur before its previous fade has left the stack. Keep the
++  // content key, but let AnimatedSwitcher number each transition separately.
++  static Widget _fade(Widget child, Animation<double> animation) => FadeTransition(opacity: animation, child: child);
++
+   @override
+   Widget build(BuildContext context) {
+@@ -189,4 +193,5 @@ class FluidTextSwap extends StatelessWidget {
+       switchInCurve: AppMotion.std,
+       switchOutCurve: AppMotion.std,
++      transitionBuilder: _fade,
+       layoutBuilder: _startAligned,
+       child: KeyedSubtree(key: ValueKey<String>(value), child: child),
+diff --git a/app/test/chat/ios_activity_switcher_overlap_test.dart b/app/test/chat/ios_activity_switcher_overlap_test.dart
+index d6338d7d59f805c35e42ae442f092f3031153290..2c6541a8c656c4c1188e8b5e9e51afaebada6eab 100644
+--- a/app/test/chat/ios_activity_switcher_overlap_test.dart
++++ b/app/test/chat/ios_activity_switcher_overlap_test.dart
+@@ -8,5 +8,5 @@ import 'support/harness.dart';
+
+ void main() {
+-  testWidgets('iOS activity can recur while its previous fade is still leaving', (tester) async {
++  testWidgets('mobile activity can recur while its previous fade is still leaving', (tester) async {
+     final clock = runClock;
+     final now = DateTime(2026, 11, 5, 12);
+@@ -49,4 +49,4 @@ void main() {
+     await tester.pumpWidget(const SizedBox());
+     await tester.pump();
+-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
++  }, variant: const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS, TargetPlatform.android}));
+ }
+diff --git a/app/test/motion/fluid_motion_test.dart b/app/test/motion/fluid_motion_test.dart
+index 5b994f1dddf93b1a46c2add742223e134c5b69bc..8cceb301b58871de03823a4270c8bb6035311dfc 100644
+--- a/app/test/motion/fluid_motion_test.dart
++++ b/app/test/motion/fluid_motion_test.dart
+@@ -664,4 +664,17 @@ void main() {
+       });
+
++      testWidgets('rapid status changes allow two outgoing fades with the same label', (tester) async {
++        await tester.pumpWidget(swap('执行中', fluid: true));
++        for (final label in ['等待确认', '执行中', '思考中']) {
++          await tester.pumpWidget(swap(label, fluid: true));
++          await tester.pump(const Duration(milliseconds: 20));
++          expect(tester.takeException(), isNull);
++        }
++        await tester.pumpAndSettle();
++        expect(find.text('思考中'), findsOneWidget);
++        expect(find.text('执行中'), findsNothing);
++        expect(find.text('等待确认'), findsNothing);
++      });
++
+       testWidgets('is the text alone on the standard tier', (tester) async {
+         await tester.pumpWidget(swap('本机', fluid: false));

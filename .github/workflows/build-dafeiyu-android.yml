@@ -82,6 +82,7 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
           flutter test --no-pub test/voice/call_wake_phrase_test.dart test/system_entry/launcher_entries_test.dart
+          flutter test --no-pub test/chat/ios_activity_switcher_overlap_test.dart test/motion/fluid_motion_test.dart --name 'mobile activity can recur|rapid status changes allow two outgoing fades'
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
       - name: Run Android unit tests
         working-directory: upstream/app/android
@@ -96,12 +97,17 @@ jobs:
           grep -rn '2\.5\.0' runtime tooling | head -20 || true
           grep -n 'libtalloc_2' runtime/build-runtime.sh
           grep -q 'libtalloc_2.6.0_aarch64.deb]=9e1a28cc' runtime/build-runtime.sh
-      - name: Build the arm64 runtime and debug APK
+      - name: Build the arm64 runtime and release APK
         working-directory: upstream
         run: |
+          ndk=$(python3 -c 'import json; print(json.load(open("runtime/tawcroot/source.json"))["ndkVersion"])')
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk"
+          if [[ ! -f "$ANDROID_NDK_HOME/source.properties" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"
+          fi
           bash runtime/build-runtime.sh arm64-v8a
-          bash tooling/build-apk.sh --debug --no-companion --no-star
-      - name: Verify the APK signing certificate
+          bash tooling/build-apk.sh --release --no-companion --no-star
+      - name: Verify release manifest and original APK signing certificate
         shell: bash
         run: |
           apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
@@ -110,27 +116,26 @@ jobs:
             exit 1
           fi
 
-          shopt -s nullglob
-          apks=(upstream/app/build/app/outputs/flutter-apk/*arm64*debug*.apk)
-          if (( ${#apks[@]} == 0 )); then
-            echo "::error::No arm64 debug APK found"
+          apk=upstream/app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          test -s "$apk"
+          badging=$("$(dirname "$apksigner")/aapt2" dump badging "$apk")
+          if [[ "$badging" != *"package: name='io.github.ccch1mneyyy.dsh_app'"* || "$badging" == *'application-debuggable'* ]]; then
+            echo "::error::Unexpected package name or debuggable APK"
             exit 1
           fi
-
+          printf '%s\n' "$badging" | sed -n '/^package:/p'
           expected=${DEBUG_CERT_SHA256//:/}
-          for apk in "${apks[@]}"; do
-            printf 'Verifying %s\n' "$apk"
-            report=$("$apksigner" verify --print-certs "$apk")
-            printf '%s\n' "$report"
-            digest=$(sed -nE 's/^(Signer #[0-9]+ certificate|V2 Signer: certificate) SHA-256 digest: ([[:xdigit:]]{64}|([[:xdigit:]]{2}:){31}[[:xdigit:]]{2})$/\2/p' <<< "$report")
-            digest=${digest//:/}
-            if [[ "${digest,,}" != "${expected,,}" ]]; then
-              echo "::error::Unexpected signing certificate in $apk (expected SHA-256 $DEBUG_CERT_SHA256)"
-              exit 1
-            fi
-          done
+          report=$("$apksigner" verify --print-certs "$apk")
+          printf '%s\n' "$report"
+          digest=$(sed -nE 's/^(Signer #[0-9]+ certificate|V2 Signer: certificate) SHA-256 digest: ([[:xdigit:]]{64}|([[:xdigit:]]{2}:){31}[[:xdigit:]]{2})$/\2/p' <<< "$report")
+          digest=${digest//:/}
+          if [[ "${digest,,}" != "${expected,,}" ]]; then
+            echo "::error::Unexpected signing certificate in $apk (expected SHA-256 $DEBUG_CERT_SHA256)"
+            exit 1
+          fi
+          sha256sum "$apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dsh-go-dafeiyu-arm64-debug
-          path: upstream/app/build/app/outputs/flutter-apk/*arm64*debug*.apk
+          name: dsh-go-dafeiyu-arm64-release
+          path: upstream/app/build/app/outputs/flutter-apk/app-arm64-release.apk
           if-no-files-found: error
