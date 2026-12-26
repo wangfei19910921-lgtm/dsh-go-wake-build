@@ -374,7 +374,7 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
                          if (StreamingPcm.current(tap) && valid()) sink?.success(mapOf(
 +                            "frame" to frame,
                              "type" to "pcm", "bytes" to bytes, "rate" to 16000,
-@@ -129,6 +135,36 @@ class VoicePlugin :
+@@ -129,6 +135,40 @@ class VoicePlugin :
                  } else return result.error("pcm-source", "invalid PCM source", null)
                  result.success(null)
              }
@@ -401,6 +401,10 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
 +            "wakeSettingsCopy" -> result.success(mapOf(
 +                "title" to AppStrings.get(appContext, R.string.wake_settings_title, call.argument<String>("phrase") ?: ""),
 +                "hint" to AppStrings.get(appContext, R.string.wake_settings_hint),
++                "local" to AppStrings.get(appContext, R.string.wake_settings_local),
++                "deepseek" to AppStrings.get(appContext, R.string.wake_settings_deepseek),
++                "cloud" to AppStrings.get(appContext, R.string.wake_settings_cloud),
++                "engine" to AppStrings.get(appContext, R.string.wake_settings_engine),
 +                "switch" to AppStrings.get(appContext, R.string.wake_settings_switch),
 +                "model" to AppStrings.get(appContext, R.string.wake_settings_model),
 +                "unavailable" to AppStrings.get(appContext, R.string.wake_settings_unavailable),
@@ -411,7 +415,7 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
              "stop" -> stop(result)
              "cancel" -> {
                  releaseAll()
-@@ -380,6 +416,7 @@ class VoicePlugin :
+@@ -380,6 +420,7 @@ class VoicePlugin :
      }
  
      override fun onCancel(arguments: Any?) {
@@ -420,20 +424,23 @@ diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice
          sink = null
      }
 diff --git a/app/android/app/src/main/res/values-zh/i18n_strings.xml b/app/android/app/src/main/res/values-zh/i18n_strings.xml
-index 652bcb4..a2bfd26 100644
 --- a/app/android/app/src/main/res/values-zh/i18n_strings.xml
 +++ b/app/android/app/src/main/res/values-zh/i18n_strings.xml
-@@ -320,6 +320,17 @@
+@@ -320,6 +320,21 @@
      <string name="voice_call_mute">静音</string>
      <string name="voice_call_unmute">取消静音</string>
      <string name="voice_call_hang_up">挂断</string>
 +    <string name="wake_listening_title">唤醒词监听</string>
-+    <string name="wake_listening_status">正在本机监听「大肥鱼」</string>
++    <string name="wake_listening_status">正在后台监听「大肥鱼」</string>
 +    <string name="wake_listening_stop">停止监听</string>
 +    <string name="wake_detected_title">已听到「大肥鱼」</string>
 +    <string name="wake_detected_tap">如有锁屏请先解锁，点此打开语音通话</string>
 +    <string name="wake_settings_title">说「%1$s」打开通话</string>
-+    <string name="wake_settings_hint">需要设为安卓默认数字助理。开启后会在后台使用麦克风，只在本机识别；可从通知停止。</string>
++    <string name="wake_settings_hint">需设为安卓默认数字助理。后台使用麦克风，可从通知停止。仅 DeepSeek 和自定义云端模式会上传本机截取的短候选片段，可能产生费用。最近 5 段诊断音频保存在本机缓存。</string>
++    <string name="wake_settings_local">自动和系统模式下，系统识别不支持后台片段确认，实际使用本机 Zipformer。</string>
++    <string name="wake_settings_deepseek">由 DeepSeek 确认，未命中或不可用时尝试本机 Zipformer（需安装字幕模型）。</string>
++    <string name="wake_settings_cloud">由你配置的云端服务确认，未命中或不可用时尝试本机 Zipformer（需安装字幕模型）。</string>
++    <string name="wake_settings_engine">由本机 SenseVoice 确认，未命中或不可用时尝试本机 Zipformer（需安装字幕模型）。</string>
 +    <string name="wake_settings_switch">后台监听唤醒词</string>
 +    <string name="wake_settings_model">请先在设置的语音页安装可用的实时字幕模型。</string>
 +    <string name="wake_settings_unavailable">无法开始监听。请检查默认数字助理、通知权限和麦克风是否被占用。</string>
@@ -442,20 +449,23 @@ index 652bcb4..a2bfd26 100644
      <string name="share_file">文件</string>
      <string name="share_image">图片</string>
 diff --git a/app/android/app/src/main/res/values/i18n_strings.xml b/app/android/app/src/main/res/values/i18n_strings.xml
-index b94d7b1..4af9926 100644
 --- a/app/android/app/src/main/res/values/i18n_strings.xml
 +++ b/app/android/app/src/main/res/values/i18n_strings.xml
-@@ -327,6 +327,17 @@
+@@ -327,6 +327,21 @@
      <string name="voice_call_mute">Mute</string>
      <string name="voice_call_unmute">Unmute</string>
      <string name="voice_call_hang_up">Hang up</string>
 +    <string name="wake_listening_title">Wake-word listening</string>
-+    <string name="wake_listening_status">Listening on this phone for “大肥鱼”</string>
++    <string name="wake_listening_status">Listening for “大肥鱼” in the background</string>
 +    <string name="wake_listening_stop">Stop listening</string>
 +    <string name="wake_detected_title">Wake phrase heard</string>
 +    <string name="wake_detected_tap">Unlock if needed, then tap to open the voice call</string>
 +    <string name="wake_settings_title">Say “%1$s” to open the call</string>
-+    <string name="wake_settings_hint">Requires DSH Go as the Android default assistant. Uses the microphone in the background and recognizes speech on this phone only. Stop it from the notification.</string>
++    <string name="wake_settings_hint">Requires DSH Go as the default Android assistant. Uses the microphone in the background. Stop from the notification. Only DeepSeek and custom cloud modes upload short candidate clips selected on this phone. Charges may apply. The last 5 diagnostic clips are cached on this phone.</string>
++    <string name="wake_settings_local">Auto and System use on-device Zipformer because system recognition cannot confirm background clips.</string>
++    <string name="wake_settings_deepseek">DeepSeek confirms clips. If unavailable or unmatched, on-device Zipformer tries again when the captions model is installed.</string>
++    <string name="wake_settings_cloud">Your cloud service confirms clips. If unavailable or unmatched, on-device Zipformer tries again when the captions model is installed.</string>
++    <string name="wake_settings_engine">On-device SenseVoice confirms clips. If unavailable or unmatched, on-device Zipformer tries again when the captions model is installed.</string>
 +    <string name="wake_settings_switch">Listen in the background</string>
 +    <string name="wake_settings_model">Install a working live captions model in Voice settings first.</string>
 +    <string name="wake_settings_unavailable">Could not listen. Check the default assistant, notifications, and whether the microphone is in use.</string>
@@ -649,7 +659,7 @@ index 48184b6..76dadec 100644
            // Another host now: its conversation of the same id is not this call's.
            if (!mounted || ref.read(activeHostProvider) != host) return null;
 diff --git a/app/lib/ui/settings/voice_settings_page.dart b/app/lib/ui/settings/voice_settings_page.dart
-index 28978c9..4e77dd8 100644
+index 28978c91a8a541c9aea28c19ab8f62d515aaa0bb..313ac18390df6e7184e99312acdc5a73f3ef4327 100644
 --- a/app/lib/ui/settings/voice_settings_page.dart
 +++ b/app/lib/ui/settings/voice_settings_page.dart
 @@ -13,9 +13,11 @@ import '../../state/connection_state.dart';
@@ -682,7 +692,7 @@ index 28978c9..4e77dd8 100644
          SettingsSection(
            title: l10n.speechCallSection,
            footer: Text(l10n.speechCallFooter),
-@@ -285,6 +289,47 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
+@@ -285,6 +289,52 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
    }
  }
  
@@ -697,11 +707,16 @@ index 28978c9..4e77dd8 100644
 +    final hint = copy?['hint'];
 +    final label = copy?['switch'];
 +    if (copy == null || title == null || hint == null || label == null) return const SizedBox.shrink();
++    final mode = ref.watch(voiceSettingsProvider);
++    final engine = copy[switch (mode) {
++      VoiceMode.auto || VoiceMode.system => 'local',
++      _ => mode.name,
++    }];
 +    final status = ref.watch(wakeListeningProvider);
 +    final controller = ref.read(wakeListeningProvider.notifier);
 +    return SettingsSection(
 +      title: title,
-+      footer: Text(hint),
++      footer: Text(engine == null ? hint : '$engine\n$hint'),
 +      children: [
 +        SettingsSwitchTile(
 +          key: const ValueKey('speech-wake-listening'),
@@ -810,10 +825,10 @@ index bc16a82..9f49c50 100644
          await _onShare(
            IncomingShare(
 diff --git a/app/lib/voice/streaming_asr.dart b/app/lib/voice/streaming_asr.dart
-index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad4d877a1a 100644
+index b224f0132393092b36d956f2bcfeb4189dfa103f..fd7bc316de14380f02a37cc84f601b6734ed2126 100644
 --- a/app/lib/voice/streaming_asr.dart
 +++ b/app/lib/voice/streaming_asr.dart
-@@ -1,6 +1,8 @@
+@@ -1,10 +1,13 @@
  import 'dart:async';
 +import 'dart:collection';
  import 'dart:io';
@@ -822,7 +837,12 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
  import 'dart:typed_data';
  
  import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
-@@ -19,7 +21,41 @@ final class StreamingAsrPartial extends StreamingAsrEvent {
+
++import 'call_wake_phrase.dart';
+ import 'streaming_asr_model.dart';
+
+ export 'streaming_asr_model.dart';
+@@ -19,7 +22,52 @@ final class StreamingAsrPartial extends StreamingAsrEvent {
  }
  
  final class StreamingAsrFinal extends StreamingAsrEvent {
@@ -842,6 +862,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +    required this.onsetFrame,
 +    required this.endFrame,
 +    required this.speechSamples,
++    required this.voicedSamples,
 +    required this.firstDecoderEndpointFrame,
 +    required this.firstEmptyDecoderEndpointFrame,
 +    required this.rms,
@@ -851,10 +872,15 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +    required this.pcm,
 +  });
 +
++  // Maximum PCM16 clip including the pre-roll and the complete closing pause.
++  static const maxPcmBytes =
++      2 * (_WakeUtterance.preRollFrames * 320 + maxWakeSpeechSamples + _WakeUtterance.pauseSamples);
++
 +  final int startFrame;
 +  final int onsetFrame;
 +  final int endFrame;
 +  final int speechSamples;
++  final int voicedSamples;
 +  final int? firstDecoderEndpointFrame;
 +  final int? firstEmptyDecoderEndpointFrame;
 +  final double rms;
@@ -862,10 +888,15 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +  final int droppedFrames;
 +  final bool invalid;
 +  final Uint8List pcm;
++
++  // Only the diagnostic copy includes the zeros Sherpa adds on finish.
++  Uint8List get diagnosticPcm => decodes == null
++      ? pcm
++      : (Uint8List(pcm.length + _finishPaddingSamples * 2)..setRange(0, pcm.length, pcm));
  }
  
  /// A synchronous decoder owned exclusively by the recognition isolate.
-@@ -36,9 +72,12 @@ typedef StreamingAsrDecoderFactory = StreamingAsrDecoder Function(StreamingAsrMo
+@@ -36,9 +84,12 @@ typedef StreamingAsrDecoderFactory = StreamingAsrDecoder Function(StreamingAsrMo
  
  /// 16 kHz mono PCM16LE in; ordered hypotheses out. This does not start the microphone.
  class StreamingAsr {
@@ -880,7 +911,24 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
    final StreamingAsrDecoderFactory _createDecoder;
    final _events = StreamController<StreamingAsrEvent>.broadcast();
    Future<void> _tail = Future.value();
-@@ -68,26 +107,34 @@ class StreamingAsr {
+@@ -57,7 +108,15 @@ class StreamingAsr {
+   bool get active => _active && _loadedRun == _run;
+
+   /// Replaces any previous recognition. Subscribe to [events] before feeding PCM.
+-  Future<void> start(StreamingAsrModel model) {
++  Future<void> start(StreamingAsrModel model) => _start(model);
++
++  /// Only energy and pause detection, when no safe Zipformer model is installed.
++  Future<void> startWakeCapture() {
++    if (!wakeEndpoints) throw StateError('Wake endpoints are disabled');
++    return _start(null);
++  }
++
++  Future<void> _start(StreamingAsrModel? model) {
+     if (_disposed) return Future.error(StateError('StreamingAsr is disposed'));
+     final run = ++_run;
+     return _enqueue(() async {
+@@ -68,26 +127,34 @@ class StreamingAsr {
            if (!_disposed && result.run == _run) _events.add(result.event);
          });
        }
@@ -920,7 +968,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
          } catch (_) {
            _active = false;
            rethrow;
-@@ -98,6 +145,17 @@ class StreamingAsr {
+@@ -98,6 +165,17 @@ class StreamingAsr {
      });
    }
  
@@ -938,7 +986,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
    /// Flushes queued audio and emits its final text. Cancellation drops queued audio and results.
    /// Both forms release the stream and model before returning.
    Future<void> stop({bool finalize = true}) {
-@@ -129,7 +187,7 @@ class StreamingAsr {
+@@ -129,7 +207,7 @@ class StreamingAsr {
      });
    }
  
@@ -947,14 +995,15 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
      final next = _tail.then((_) => operation());
      _tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
      return next;
-@@ -137,14 +195,16 @@ class StreamingAsr {
+@@ -137,14 +215,16 @@ class StreamingAsr {
  }
  
  class _Start {
 -  const _Start(this.run, this.model);
 +  const _Start(this.run, this.model, this.wakeEndpoints);
    final int run;
-   final StreamingAsrModel model;
+-  final StreamingAsrModel model;
++  final StreamingAsrModel? model;
 +  final bool wakeEndpoints;
  }
  
@@ -966,7 +1015,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
  }
  
  class _Stop {
-@@ -152,6 +212,11 @@ class _Stop {
+@@ -152,6 +232,11 @@ class _Stop {
    final bool finalize;
  }
  
@@ -978,7 +1027,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
  class _Result {
    const _Result(this.run, this.event);
    final int run;
-@@ -241,18 +306,103 @@ class _Worker {
+@@ -241,18 +326,101 @@ class _Worker {
    }
  }
  
@@ -993,7 +1042,6 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +
 +  static const pauseSamples = 6720; // 420 ms at 16 kHz.
 +  static const quietRms = 200; // PCM16 amplitude, about -44 dBFS.
-+  static const maxSamples = 10 * 16000;
 +
 +  final int startFrame;
 +  final int onsetFrame;
@@ -1032,13 +1080,12 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +
 +  WakeAsrSegment complete(int endFrame, int? decodes) {
 +    final speechSamples = sampleCount - quietSamples;
-+    // Sherpa's finish supplies these zero samples after the last recorded frame.
-+    if (decodes != null) _pcm.add(Uint8List(_finishPaddingSamples * 2));
 +    return WakeAsrSegment(
 +      startFrame: startFrame,
 +      onsetFrame: onsetFrame,
 +      endFrame: endFrame,
 +      speechSamples: speechSamples,
++      voicedSamples: _voicedSamples,
 +      firstDecoderEndpointFrame: firstDecoderEndpointFrame,
 +      firstEmptyDecoderEndpointFrame: firstEmptyDecoderEndpointFrame,
 +      rms: math.sqrt(_voicedEnergy / _voicedSamples),
@@ -1083,9 +1130,13 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
    }
  
    replies.send(commands.sendPort);
-@@ -263,31 +413,114 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -261,33 +429,120 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+       switch (command) {
+         case _Start():
            release();
-           decoder = createDecoder(command.model);
+-          decoder = createDecoder(command.model);
++          final model = command.model;
++          decoder = model == null ? null : createDecoder(model);
            run = command.run;
 +          wakeEndpoints = command.wakeEndpoints;
          case _Feed():
@@ -1098,7 +1149,15 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +            samples[i] = sample / 32768.0;
 +            if (wakeEndpoints) energy += sample * sample;
            }
-           final current = decoder!;
+-          final current = decoder!;
+-          current.feed(samples);
+-          final text = current.text;
+-          if (current.isEndpoint) {
+-            if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
+-            current.reset();
+-            previous = '';
+-          } else if (text != previous) {
++          final current = decoder;
 +          final sherpaDecoder = current is _SherpaDecoder ? current : null;
 +          final frame = command.frame ?? ((wakeFrame ?? 0) + 1);
 +          final voiced = wakeEndpoints && energy > samples.length * _WakeUtterance.quietRms * _WakeUtterance.quietRms;
@@ -1115,12 +1174,12 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +            if (voiced && wake == null && rearmQuietSamples == null) {
 +              // Idle audio is streamed as in calls. At onset replay the recent PCM
 +              // into a fresh stream so earlier decoder state cannot consume the onset.
-+              _resetWakeStream(current);
++              if (current != null) _resetWakeStream(current);
 +              final utterance = _WakeUtterance(frame - preRoll.length, frame, sherpaDecoder?.decodeCount)
 +                ..invalid = discontinuity;
 +              wake = utterance;
 +              for (final prior in preRoll) {
-+                current.feed(prior.samples);
++                current?.feed(prior.samples);
 +                utterance.recordPreRoll(prior);
 +              }
 +            }
@@ -1135,21 +1194,22 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +              rearmQuietSamples = contiguousQuiet >= _WakeUtterance.pauseSamples ? null : contiguousQuiet;
 +            }
 +            final utterance = wake;
-+            if (utterance != null && utterance.sampleCount + samples.length > _WakeUtterance.maxSamples) {
-+              _resetWakeStream(current);
++            // Count internal pauses, but never charge terminal silence against the
++            // speech limit. Discard the entire tail until a fresh 420 ms pause.
++            final limit = maxWakeSpeechSamples + (voiced ? 0 : _WakeUtterance.pauseSamples);
++            if (utterance != null && utterance.sampleCount + samples.length > limit) {
++              if (current != null) _resetWakeStream(current);
 +              clearUtterance();
-+              rearmQuietSamples = voiced ? 0 : samples.length;
++              rearmQuietSamples = voiced ? 0 : utterance.quietSamples + samples.length;
 +            }
 +          }
-           current.feed(samples);
-           final text = current.text;
--          if (current.isEndpoint) {
--            if (text.isNotEmpty) replies.send(_Result(run, StreamingAsrFinal(text)));
-+          final endpoint = current.isEndpoint;
++          current?.feed(samples);
++          final text = current?.text ?? '';
++          final endpoint = current?.isEndpoint ?? false;
 +          final utterance = wake;
 +          if (wakeEndpoints) {
 +            if (utterance == null) {
-+              if (endpoint) current.reset();
++              if (endpoint) current?.reset();
 +              break;
 +            }
 +            utterance.record(input, energy, voiced);
@@ -1161,15 +1221,15 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +            // An empty hypothesis during silence can precede an empty final.
 +            if (text.isNotEmpty || voiced) utterance.lastPartial = text;
 +            if (utterance.quietSamples >= _WakeUtterance.pauseSamples) {
-+              current.finish();
++              current?.finish();
 +              // A frame gap may have hidden speech from both wake hypotheses.
 +              replies.send(_Result(run, StreamingAsrFinal(
-+                utterance.invalid ? '' : current.text,
++                utterance.invalid ? '' : (current?.text ?? ''),
 +                endpoint: StreamingAsrEndpoint.pause,
 +                lastPartial: utterance.invalid ? '' : utterance.lastPartial,
 +                wakeSegment: utterance.complete(frame, sherpaDecoder?.decodeCount),
 +              )));
-+              current.reset();
++              current?.reset();
 +              clearUtterance();
 +              break;
 +            }
@@ -1177,9 +1237,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
 +            if (text.isNotEmpty) {
 +              replies.send(_Result(run, StreamingAsrFinal(text)));
 +            }
-             current.reset();
--            previous = '';
--          } else if (text != previous) {
++            current?.reset();
 +            clearUtterance();
 +            break;
 +          }
@@ -1197,14 +1255,14 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
            }
            release();
 +        case _Reset():
-+          _resetWakeStream(decoder!);
++          if (decoder case final current?) _resetWakeStream(current);
 +          clearUtterance();
 +          resetWakeCapture();
 +          run = command.run;
        }
        replies.send(const _Done());
      } catch (error, stack) {
-@@ -300,6 +533,14 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
+@@ -300,6 +555,14 @@ Future<void> _recognize((SendPort, StreamingAsrDecoderFactory) arguments) async
    }
  }
  
@@ -1219,7 +1277,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
  class _SherpaDecoder implements StreamingAsrDecoder {
    factory _SherpaDecoder(StreamingAsrModel model) {
      for (final path in [model.encoder, model.decoder, model.joiner, model.tokens]) {
-@@ -336,8 +577,10 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -336,8 +599,10 @@ class _SherpaDecoder implements StreamingAsrDecoder {
  
    _SherpaDecoder._(this._recognizer, this._stream);
    final sherpa.OnlineRecognizer _recognizer;
@@ -1231,7 +1289,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
  
    @override
    void feed(Float32List samples) {
-@@ -349,6 +592,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -349,6 +614,7 @@ class _SherpaDecoder implements StreamingAsrDecoder {
      var decoded = false;
      while (_recognizer.isReady(_stream)) {
        _recognizer.decode(_stream);
@@ -1239,7 +1297,7 @@ index b224f0132393092b36d956f2bcfeb4189dfa103f..5b53e9e64465fb5f9bcb679ec251edad
        decoded = true;
      }
      if (decoded) _text = _recognizer.getResult(_stream).text.trim();
-@@ -359,15 +603,23 @@ class _SherpaDecoder implements StreamingAsrDecoder {
+@@ -359,15 +625,23 @@ class _SherpaDecoder implements StreamingAsrDecoder {
    @override
    bool get isEndpoint => _recognizer.isEndpoint(_stream);
    @override
@@ -1337,7 +1395,7 @@ diff --git a/docs/architecture.md b/docs/architecture.md
  6. **语音 / 媒体 & 本地引擎生命周期**：
 -   - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
 +    - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
-+    - Android 唤醒监听由 `WakeListeningService` 持有麦克风和可停止的常驻通知，经 `dsh/voice` 送入持续的 16 kHz PCM。句首在新流重放最多 300 ms 预录，约 420 ms 停顿后匹配整句。诊断 WAV 留存最近五段实际送入新流的 PCM；匹配后暂时释放麦克风，使用 `CompanionAssistantService` 的一次性票据，经非导出的 `EntryActivity` 与 `dsh/shortcuts` 打开当前对话。`MicArbiter` 确认其他录音关闭后才恢复监听和重置识别上下文。Flutter 推入通话页才确认打开；排队不延长唤醒请求的有效期。若锁屏或通话页未确认，使用限时的一次性通知，不代替用户解锁或点击；停止后旧请求失效。
++    - Android 唤醒监听由 `WakeListeningService` 持有麦克风和可停止的常驻通知，经 `dsh/voice` 送入持续的 16 kHz PCM。句首在新流重放最多 300 ms 预录，约 420 ms 停顿后仅确认 280–2000 ms 的短句（有声至少 180 ms）。自动和系统用 Zipformer，引擎仅用本机 SenseVoice，DeepSeek 和自定义云端只发送候选 WAV（间隔至少 5 秒，每分钟最多 6 次）。外部确认不依赖本地转写结果，5 秒超时、失败、限频或未命中时回退到已安装的 Zipformer。切换模式和麦克风交接使旧确认失效。诊断 WAV 留存最近五段实际送入新流的 PCM；匹配后暂时释放麦克风，使用 `CompanionAssistantService` 的一次性票据，经非导出的 `EntryActivity` 与 `dsh/shortcuts` 打开当前对话。`MicArbiter` 确认其他录音关闭后才恢复监听和重置识别上下文。Flutter 推入通话页才确认打开；排队不延长唤醒请求的有效期。若锁屏或通话页未确认，使用限时的一次性通知，不代替用户解锁或点击；停止后旧请求失效。
     - 媒体生成：`runtime/media/dsh-media/` ↔ `app/lib/state/media_generation.dart`。
     - **本地引擎唯一事实源在原生层**（Android `RuntimeController.kt` / iOS `EngineChannel.swift` / OHOS `RuntimeController.ets`）；Dart `app/lib/runtime/runtime_state.dart` 仅镜像 `dsh/runtime/events`。Android 分层升级由 `RuntimeInstaller.kt` + `EngineUpgrade.kt`（`ENGINE_PATHS` 须与 `runtime/lib/rtbuild.py` 一致）事务替换引擎层并保留用户 `/root`。
     - Android 本机启动的 `dsh` shim 与 Direct 主进程 preload 在 CLI 读 profile 前共用 `runtime/boot/local-web.mjs`，仅向 profile 末尾补入缺失的官方执行主机套件；本机 overlay 的 bridge row 同时启用 `appExecHosts`。普通 web profile 保留已有套件顺序和其他字段；安全模式仍由官方初始化器重建隔离的救援 profile，再执行同一追加步骤。启动准备不受 boot cache 开关影响。
@@ -1776,26 +1834,33 @@ index 0000000000000000000000000000000000000000..55e59be23d2ef13cdbed1de2ab4fc822
 +}
 diff --git a/app/lib/state/wake_listening_state.dart b/app/lib/state/wake_listening_state.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12ef2481dd4
+index 0000000000000000000000000000000000000000..e3fbc4bbeae05a130f0c66d186ce9d22b66c7ab4
 --- /dev/null
 +++ b/app/lib/state/wake_listening_state.dart
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,403 @@
 +import 'dart:async';
 +import 'dart:collection';
 +import 'dart:io';
 +import 'dart:typed_data';
 +
++import 'package:dsh_client/dsh_client.dart';
 +import 'package:flutter/services.dart' show MethodChannel, MissingPluginException, PlatformException;
 +import 'package:flutter_riverpod/flutter_riverpod.dart';
 +
++import '../speech/deepseek_speech.dart';
++import '../speech/voice_cloud.dart';
 +import '../voice/call_wake_phrase.dart';
 +import '../voice/native_trial.dart';
 +import '../voice/streaming_asr.dart';
 +import '../voice/streaming_pcm.dart';
 +import '../voice/voice_bridge.dart';
++import '../voice/voice_model_assets.dart' show voiceModelProviderId;
 +import '../voice/voice_platform_events.dart';
++import '../voice/wake_recognizer.dart';
++import 'connection_state.dart';
 +import 'streaming_asr_model_state.dart';
 +import 'ui_mode_state.dart';
++import 'voice_settings.dart';
 +
 +enum WakeListeningStatus { off, starting, listening, paused, stopping, needsModel, permission, unavailable, launchBlocked }
 +
@@ -1832,10 +1897,57 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +
 +class WakeListeningController extends Notifier<WakeListeningStatus> {
 +  _WakeListening? _run;
++  final _limits = WakeLimits();
++
++  // No callRecognizerProvider here: its cross-provider fallbacks can send a
++  // recording to a service the person did not select for wake confirmation.
++  Future<String?> _transcribe(VoiceMode mode, Uint8List wav, bool Function() current) async {
++    if (!current() || !ref.mounted || ref.read(voiceSettingsProvider) != mode) return null;
++    switch (mode) {
++      case VoiceMode.deepseek:
++        // Resolve once per clip and check the session again before sending.
++        final speech = await ref.read(deepSeekSpeechProvider)();
++        if (!current()) {
++          speech?.close();
++          return null;
++        }
++        if (speech == null) throw DeepSeekSpeechError(ref.read(deepSeekSpeechGapProvider)());
++        try {
++          return await speech.transcribe(wav);
++        } finally {
++          speech.close();
++        }
++      case VoiceMode.cloud:
++        final cloud = await ref.read(voiceCloudProvider)(mode);
++        if (cloud == null || !current()) return null;
++        return cloud.transcribe(wav);
++      case VoiceMode.engine:
++        // Pin the local connection AND provider. Never use SSH or a relay.
++        final host = ref.read(localConnectionProvider).asData?.value;
++        if (host == null || !host.isLocal) return null;
++        final catalog = await host.client.speechCatalog();
++        if (catalog == null || !catalog.providers.any((p) => p.id == voiceModelProviderId && p.usable)) {
++          return null;
++        }
++        if (!current() || !identical(ref.read(localConnectionProvider).asData?.value, host)) return null;
++        final result = await host.client.transcribe(
++          wav,
++          providerId: voiceModelProviderId,
++          language: catalog.language,
++          timeout: const Duration(seconds: 5),
++        );
++        return result.text;
++      case VoiceMode.auto || VoiceMode.system:
++        return null;
++    }
++  }
 +
 +  @override
 +  WakeListeningStatus build() {
 +    ref.onDispose(() => _run?.finish());
++    ref.listen(voiceSettingsProvider, (previous, next) {
++      if (previous != next) _run?.changeMode(next);
++    });
 +    ref.listen(streamingAsrModelProvider.select((value) => value.status), (_, next) {
 +      if (next == StreamingAsrModelStatus.deleting) stop();
 +    });
@@ -1854,26 +1966,34 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +
 +  Future<void> start() async {
 +    if (_run != null || ref.read(uiModeProvider).web) return;
-+    final run = _run = _WakeListening((status) {
++    final run = _run = _WakeListening(ref.read(voiceSettingsProvider), _transcribe, _limits, (status) {
 +      if (ref.mounted && state != WakeListeningStatus.stopping) state = status;
 +    });
 +    state = WakeListeningStatus.starting;
 +    var end = WakeListeningStatus.off;
 +    try {
-+      final store = await ref.read(streamingAsrModelStoreProvider.future);
-+      final model = await store.installed();
++      await ref.read(voiceSettingsProvider.notifier).ready();
 +      if (run.done) return;
-+      if (model == null || store.trial.blocked()) {
-+        end = WakeListeningStatus.needsModel;
-+        return;
++      StreamingAsrModel? model;
++      NativeTrial? trial;
++      try {
++        final store = await ref.read(streamingAsrModelStoreProvider.future);
++        final installed = await store.installed();
++        if (!run.done && installed != null && !store.trial.blocked()) {
++          model = installed;
++          trial = store.trial;
++        }
++      } catch (_) {
++        // Explicit cloud and SenseVoice modes can still process raw PCM.
 +      }
++      if (run.done) return;
 +      final permission = await MethodChannelVoiceBridge().requestPermission();
 +      if (run.done) return;
 +      if (permission != VoicePermission.granted) {
 +        end = WakeListeningStatus.permission;
 +        return;
 +      }
-+      if (!await run.start(model, store.trial)) {
++      if (!await run.start(model, trial)) {
 +        end = run.done ? await run.finished : WakeListeningStatus.unavailable;
 +        return;
 +      }
@@ -1894,7 +2014,17 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +}
 +
 +class _WakeListening {
-+  _WakeListening(this.onStatus);
++  _WakeListening(VoiceMode mode, WakeTranscribe transcribe, WakeLimits limits, this.onStatus) {
++    _recognizer = WakeRecognizer(mode,
++      transcribe: transcribe,
++      limits: limits,
++      log: (message) => unawaited(_diag(message)),
++      onMatch: () => unawaited(_match()),
++    );
++  }
++
++  late final WakeRecognizer _recognizer;
++  bool _hasZipformer = false;
 +
 +  final void Function(WakeListeningStatus status) onStatus;
 +  static const _channel = MethodChannel('dsh/voice');
@@ -1922,14 +2052,36 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +  Future<WakeListeningStatus> get finished => _finished.future;
 +
 +  void finish([WakeListeningStatus result = WakeListeningStatus.off]) {
-+    if (!done) _finished.complete(result);
++    if (done) return;
++    _recognizer.invalidate();
++    _finished.complete(result);
 +  }
 +
-+  Future<bool> start(StreamingAsrModel model, NativeTrial trial) async {
-+    _trial = trial;
-+    _proving = !trial.proven;
-+    if (_proving) trial.begin();
-+    await _asr.start(model);
++  void changeMode(VoiceMode mode) {
++    if (done) return;
++    _recognizer.configure(mode, zipformer: _hasZipformer, lastFrame: _lastFrame);
++    if (_asr.active && !_hasZipformer && wakeNeedsZipformer(mode)) {
++      finish(WakeListeningStatus.needsModel);
++    }
++  }
++
++  Future<bool> start(StreamingAsrModel? model, NativeTrial? trial) async {
++    if (model != null && trial != null) {
++      _trial = trial;
++      try {
++        _proving = !trial.proven;
++        if (_proving) trial.begin();
++        await _asr.start(model);
++        _hasZipformer = true;
++      } catch (_) {
++        if (_proving) trial.dropped();
++        _proving = false;
++        unawaited(_diag('engine=Zipformer reason=initialization_failed'));
++      }
++    }
++    if (done) return false;
++    if (!_hasZipformer) await _asr.startWakeCapture();
++    changeMode(_recognizer.mode);
 +    if (done) return false;
 +    _native = voicePlatformEvents.listen((raw) {
 +      if (raw is! Map) return;
@@ -1962,27 +2114,14 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +
 +  void _onWords(StreamingAsrEvent event) {
 +    if (done || _matching || _paused) return;
-+    switch (event) {
-+      case StreamingAsrPartial():
-+        unawaited(_diag('asr partial text="${event.text}"'));
-+      case StreamingAsrFinal():
-+        final segment = event.wakeSegment;
-+        if (segment == null) return;
-+        final text = event.text.isNotEmpty ? event.text : event.lastPartial;
-+        final matched = !segment.invalid && matchesCallWakePhrase(text, speechSamples: segment.speechSamples);
-+        unawaited(_diag(
-+          'endpoint kind=${event.endpoint?.name} startFrame=${segment.startFrame} '
-+          'onsetFrame=${segment.onsetFrame} endFrame=${segment.endFrame} speechSamples=${segment.speechSamples} '
-+          'firstDecoderEndpointFrame=${segment.firstDecoderEndpointFrame} '
-+          'firstEmptyDecoderEndpointFrame=${segment.firstEmptyDecoderEndpointFrame} '
-+          'rms=${segment.rms.toStringAsFixed(1)} decodes=${segment.decodes} '
-+          'segmentDropped=${segment.droppedFrames} invalid=${segment.invalid} transportDropped=$_transportDropped '
-+          'asrDropped=$_asrDropped skipped=$_skippedFrames final="${event.text}" '
-+          'text="$text" matched=$matched',
-+        ));
-+        unawaited(_queueWav(segment));
-+        if (matched) unawaited(_match());
-+    }
++    if (event is! StreamingAsrFinal) return;
++    final segment = event.wakeSegment;
++    if (segment == null) return;
++    unawaited(_diag('endpoint kind=${event.endpoint?.name} firstDecoderEndpointFrame=${segment.firstDecoderEndpointFrame} '
++        'firstEmptyDecoderEndpointFrame=${segment.firstEmptyDecoderEndpointFrame} decodes=${segment.decodes} '
++        'transportDropped=$_transportDropped asrDropped=$_asrDropped skipped=$_skippedFrames'));
++    unawaited(_recognizer.confirm(event));
++    if (!segment.invalid && segment.speechSamples <= maxWakeSpeechSamples) unawaited(_queueWav(segment));
 +  }
 +
 +  static Future<void> _diag(String message) async {
@@ -2016,24 +2155,7 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +      final directory = await Directory('$cache/wake-diag').create(recursive: true);
 +      final stamp = DateTime.now().microsecondsSinceEpoch;
 +      final file = File('${directory.path}/wake-$stamp.wav');
-+      final pcm = segment.pcm;
-+      final header = ByteData(44)
-+        ..setUint32(0, 0x52494646) // RIFF
-+        ..setUint32(4, 36 + pcm.length, Endian.little)
-+        ..setUint32(8, 0x57415645) // WAVE
-+        ..setUint32(12, 0x666d7420) // fmt
-+        ..setUint32(16, 16, Endian.little)
-+        ..setUint16(20, 1, Endian.little) // Linear PCM
-+        ..setUint16(22, 1, Endian.little)
-+        ..setUint32(24, 16000, Endian.little)
-+        ..setUint32(28, 32000, Endian.little)
-+        ..setUint16(32, 2, Endian.little)
-+        ..setUint16(34, 16, Endian.little)
-+        ..setUint32(36, 0x64617461) // data
-+        ..setUint32(40, pcm.length, Endian.little);
-+      await file.writeAsBytes(Uint8List(44 + pcm.length)
-+        ..setRange(0, 44, header.buffer.asUint8List())
-+        ..setRange(44, 44 + pcm.length, pcm));
++      await file.writeAsBytes(wakeWav(segment.diagnosticPcm));
 +      await _diag('wav path=${file.path} startFrame=${segment.startFrame} onsetFrame=${segment.onsetFrame} '
 +          'endFrame=${segment.endFrame}');
 +      final files = await directory.list().where((entry) => entry is File && entry.path.endsWith('.wav')).toList();
@@ -2041,8 +2163,8 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +      for (final stale in files.skip(5)) {
 +        await stale.delete();
 +      }
-+    } catch (error) {
-+      await _diag('wav error=$error endFrame=${segment.endFrame}');
++    } catch (_) {
++      await _diag('wav error endFrame=${segment.endFrame}');
 +    }
 +  }
 +
@@ -2090,6 +2212,7 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +    _paused = !active;
 +    onStatus(active ? WakeListeningStatus.listening : WakeListeningStatus.paused);
 +    if (active) return;
++    _recognizer.invalidate();
 +    try {
 +      // Queue the reset when the mic is lost so resumed frames can follow it immediately.
 +      await _asr.resetUtterance();
@@ -2120,12 +2243,12 @@ index 0000000000000000000000000000000000000000..40e3e6a217956cc59feb3113a5e1c12e
 +}
 diff --git a/app/lib/voice/call_wake_phrase.dart b/app/lib/voice/call_wake_phrase.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b871376f702a1aff32f8aa06cad39c7e7d1d262
+index 0000000000000000000000000000000000000000..4eb6f1c3fd1c77db6e46514442d1cdba0f467fb2
 --- /dev/null
 +++ b/app/lib/voice/call_wake_phrase.dart
 @@ -0,0 +1,27 @@
 +const callWakePhrase = '大肥鱼';
-+const _maxWakeSpeechSamples = 2 * 16000; // Two seconds from first to last voiced frame.
++const maxWakeSpeechSamples = 2 * 16000; // Two seconds from first to last voiced frame.
 +
 +final _wakeFormatting = RegExp(r'[\s\p{P}]', unicode: true);
 +final _latinLetters = RegExp(r'[A-Za-z]');
@@ -2136,7 +2259,7 @@ index 0000000000000000000000000000000000000000..8b871376f702a1aff32f8aa06cad39c7
 +const _wakeVariants = {'达肥鱼', '大飞鱼', '大非鱼', '大肥余', '大肥于', '大肥虞'};
 +
 +bool matchesCallWakePhrase(String text, {int speechSamples = 0}) {
-+  if (speechSamples > _maxWakeSpeechSamples) return false;
++  if (speechSamples > maxWakeSpeechSamples) return false;
 +
 +  final cleaned = text.replaceAll(_wakeFormatting, '').replaceAll('魚', '鱼');
 +  // The bilingual model can append a stray letter. Preserve longer English
@@ -2153,14 +2276,17 @@ index 0000000000000000000000000000000000000000..8b871376f702a1aff32f8aa06cad39c7
 +}
 diff --git a/app/test/voice/call_wake_phrase_test.dart b/app/test/voice/call_wake_phrase_test.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b4d583fa3ddcb8df1cea6b2677bc1864c0b5a7d
+index 0000000000000000000000000000000000000000..56b9c6ca0c984192677ea18f6bd275ec776fafbe
 --- /dev/null
 +++ b/app/test/voice/call_wake_phrase_test.dart
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,525 @@
++import 'dart:async';
 +import 'dart:typed_data';
 +
++import 'package:dsh_app/state/voice_settings.dart';
 +import 'package:dsh_app/voice/call_wake_phrase.dart';
 +import 'package:dsh_app/voice/streaming_asr.dart';
++import 'package:dsh_app/voice/wake_recognizer.dart';
 +import 'package:flutter_test/flutter_test.dart';
 +
 +void main() {
@@ -2178,6 +2304,155 @@ index 0000000000000000000000000000000000000000..9b4d583fa3ddcb8df1cea6b2677bc186
 +      expect(matchesCallWakePhrase(text), isFalse, reason: text);
 +    }
 +    expect(matchesCallWakePhrase(callWakePhrase, speechSamples: 32001), isFalse);
++  });
++
++  test('empty Zipformer final and partial still send just the paused candidate to DeepSeek', () async {
++    final (asr, events) = await _startAsr();
++    await _feedQuiet(asr, 60);
++    for (var i = 0; i < 20; i++) {
++      await asr.feed(_frame(800));
++    }
++    await _feedQuiet(asr, 20);
++    expect(events, isEmpty);
++    await _feedQuiet(asr, 1);
++    final event = events.single as StreamingAsrFinal;
++    expect(event.text, isEmpty);
++    expect(event.lastPartial, isEmpty);
++    final harness = _WakeHarness(VoiceMode.deepseek);
++    await harness.recognizer.confirm(event);
++    expect(harness.calls, [VoiceMode.deepseek]);
++    expect(harness.matches, 1);
++    final wav = harness.wav!;
++    expect(wav.length, 44 + (15 + 20 + 21) * 640);
++    expect(ByteData.sublistView(wav).getUint32(24, Endian.little), 16000);
++    expect(ByteData.sublistView(wav).getUint32(40, Endian.little), wav.length - 44);
++    expect(wav.sublist(44), [
++      ...Uint8List(15 * 640),
++      for (var i = 0; i < 20; i++) ..._frame(800),
++      ...Uint8List(21 * 640),
++    ]);
++  });
++
++  test('cloud can wake from PCM alone with no installed captions model', () async {
++    final asr = StreamingAsr(wakeEndpoints: true);
++    addTearDown(asr.dispose);
++    await asr.startWakeCapture();
++    final result = asr.events.first;
++    for (var i = 0; i < 20; i++) {
++      await asr.feed(_frame(800));
++    }
++    await _feedQuiet(asr, 21);
++    final harness = _WakeHarness(VoiceMode.cloud, zipformer: false);
++    harness.reply = () async => '大肥肥F';
++    final event = await result;
++    await harness.recognizer.confirm(event as StreamingAsrFinal);
++    expect(harness.calls, [VoiceMode.cloud]);
++    expect(harness.matches, 1);
++  });
++
++  test('rejects embedded mentions, gaps, short impulses and speech over two seconds', () async {
++    final harness = _WakeHarness(VoiceMode.cloud);
++    harness.reply = () async => '我想吃大肥鱼';
++    await harness.recognizer.confirm(_candidate(local: '大肥鱼是什么'));
++    harness.advance(6);
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase, frames: 101));
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase, invalid: true));
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase, frames: 5));
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase, voiced: 3));
++    expect(harness.calls, [VoiceMode.cloud]);
++    expect(harness.matches, 0);
++  });
++
++  test('failed, missing and empty cloud results fall back without logging errors or raw responses', () async {
++    final harness = _WakeHarness(VoiceMode.deepseek);
++    harness.reply = () async => throw StateError('private diagnostic');
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase));
++    harness.advance(5);
++    harness.reply = () async => null;
++    await harness.recognizer.confirm(_candidate(local: '大飞鱼'));
++    harness.advance(5);
++    harness.reply = () async => '';
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase));
++    harness.advance(5);
++    harness.reply = () async => 'private diagnostic';
++    await harness.recognizer.confirm(_candidate());
++    expect(harness.matches, 3);
++    expect(harness.log.join(), isNot(contains('private diagnostic')));
++    expect(harness.log.join(), contains('engine=Zipformer reason=transcription_failed'));
++    expect(harness.log.join(), contains('reason=empty'));
++  });
++
++  test('timeout uses local result once and never queues or accepts a late result', () async {
++    final pending = Completer<String?>();
++    final harness = _WakeHarness(VoiceMode.cloud, timeout: Duration.zero);
++    harness.reply = () => pending.future;
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase));
++    expect(harness.log.join(), contains('reason=timeout'));
++    harness.advance(6);
++    await harness.recognizer.confirm(_candidate());
++    expect(harness.log.join(), contains('reason=busy'));
++    pending.complete(callWakePhrase);
++    await Future<void>.delayed(Duration.zero);
++    expect(harness.calls, [VoiceMode.cloud]);
++    expect(harness.matches, 1);
++  });
++
++  test('mode changes route subsequent clips and never send pre-switch pre-roll', () async {
++    final harness = _WakeHarness(VoiceMode.auto);
++    await harness.recognizer.confirm(_candidate(local: callWakePhrase));
++    harness.change(VoiceMode.system);
++    await harness.recognizer.confirm(_candidate(local: '大肥肥F'));
++    expect(harness.calls, isEmpty);
++    expect(harness.matches, 2);
++    harness.change(VoiceMode.engine);
++    await harness.recognizer.confirm(_candidate());
++    harness.change(VoiceMode.deepseek, lastFrame: 10);
++    await harness.recognizer.confirm(_candidate());
++    await harness.recognizer.confirm(_candidate(start: 11));
++    harness.advance(5);
++    harness.change(VoiceMode.cloud);
++    await harness.recognizer.confirm(_candidate());
++    expect(harness.calls, [VoiceMode.engine, VoiceMode.deepseek, VoiceMode.cloud]);
++    expect(harness.matches, 5);
++    expect(harness.log.join(), contains('mode=system engine=Zipformer'));
++    expect(harness.log.join(), contains('mode=engine engine=SenseVoice'));
++  });
++
++  test('mode switch, pause or stop invalidates in-flight matches', () async {
++    for (final switchMode in [true, false]) {
++      final pending = Completer<String?>();
++      final harness = _WakeHarness(VoiceMode.cloud);
++      harness.reply = () => pending.future;
++      final confirmation = harness.recognizer.confirm(_candidate(local: callWakePhrase));
++      expect(harness.calls, [VoiceMode.cloud]);
++      if (switchMode) {
++        harness.change(VoiceMode.system);
++      } else {
++        harness.recognizer.invalidate();
++      }
++      expect(harness.current!(), isFalse);
++      pending.complete(callWakePhrase);
++      await confirmation;
++      expect(harness.matches, 0);
++    }
++  });
++
++  test('weak noise stays local and bursts share the cloud budget across modes', () async {
++    final harness = _WakeHarness(VoiceMode.cloud);
++    harness.reply = () async => '';
++    await harness.recognizer.confirm(_candidate(rms: 300));
++    expect(harness.calls, isEmpty);
++    for (var second = 0; second < 60; second++) {
++      if (second == 1) harness.change(VoiceMode.deepseek);
++      await harness.recognizer.confirm(_candidate());
++      harness.advance(1);
++    }
++    expect(harness.calls, hasLength(6));
++    expect(harness.log.join(), contains('reason=cooldown'));
++    expect(harness.log.join(), contains('reason=rate_limit'));
++    await harness.recognizer.confirm(_candidate());
++    expect(harness.calls, hasLength(7));
++    expect(harness.matches, 0);
 +  });
 +
 +  test('keeps a partial-only wake phrase after 420 ms of quiet PCM', () async {
@@ -2286,20 +2561,16 @@ index 0000000000000000000000000000000000000000..9b4d583fa3ddcb8df1cea6b2677bc186
 +  test('overlong speech is discarded until 420 ms of uninterrupted quiet', () async {
 +    final (asr, events) = await _startAsr();
 +    await asr.feed(_frame(2000, samples: 16000)); // Leaves a stale final in the decoder.
-+    final noise = _frame(8000, samples: 16000);
-+    for (var i = 0; i < 8; i++) {
-+      await asr.feed(noise);
-+    }
-+    await asr.feed(_frame(1000, samples: 16000));
++    await asr.feed(_frame(1000, samples: 16000)); // Two seconds of speech.
 +    expect(events.single, isA<StreamingAsrPartial>().having((event) => event.text, 'text', callWakePhrase));
 +    events.clear();
 +
-+    await asr.feed(_frame(5000)); // Crosses the 10-second limit.
++    await asr.feed(_frame(5000, samples: 8000)); // Crosses the bounded capture window.
 +    await asr.feed(_frame(1000));
 +    await _feedQuiet(asr, 20);
 +    await asr.feed(_frame(1000)); // Speech before a full pause restarts the wait.
 +    await _feedQuiet(asr, 20);
-+    await asr.feedWake(_frame(0), 55); // Frame 54 is missing during the wait.
++    await asr.feedWake(_frame(0), 47); // Frame 46 is missing during the wait.
 +    await asr.feed(_frame(1000));
 +    await _feedQuiet(asr, 21);
 +    expect(events, isEmpty);
@@ -2309,7 +2580,7 @@ index 0000000000000000000000000000000000000000..9b4d583fa3ddcb8df1cea6b2677bc186
 +    final finalEvent = events.whereType<StreamingAsrFinal>().single;
 +    expect(finalEvent.text, isEmpty);
 +    expect(matchesCallWakePhrase(finalEvent.lastPartial), isTrue);
-+    expect(finalEvent.wakeSegment!.onsetFrame, 78);
++    expect(finalEvent.wakeSegment!.onsetFrame, 70);
 +  });
 +
 +  test('a decoder endpoint cannot wake on a phrase followed by more speech', () async {
@@ -2477,3 +2748,247 @@ index 0000000000000000000000000000000000000000..9b4d583fa3ddcb8df1cea6b2677bc186
 +  @override
 +  void close() {}
 +}
++
++StreamingAsrFinal _candidate({
++  String local = '',
++  int start = 1,
++  int frames = 20,
++  int? voiced,
++  double rms = 800,
++  bool invalid = false,
++}) => StreamingAsrFinal(
++  local,
++  endpoint: StreamingAsrEndpoint.pause,
++  wakeSegment: WakeAsrSegment(
++    startFrame: start,
++    onsetFrame: start + 15,
++    endFrame: start + 15 + frames + 20,
++    speechSamples: frames * 320,
++    voicedSamples: (voiced ?? frames) * 320,
++    firstDecoderEndpointFrame: null,
++    firstEmptyDecoderEndpointFrame: null,
++    rms: rms,
++    decodes: null,
++    droppedFrames: invalid ? 1 : 0,
++    invalid: invalid,
++    pcm: Uint8List((15 + frames + 21) * 640),
++  ),
++);
++
++class _WakeHarness {
++  _WakeHarness(VoiceMode mode, {bool zipformer = true, Duration timeout = const Duration(seconds: 5)}) {
++    recognizer = WakeRecognizer(mode,
++      limits: WakeLimits(() => now),
++      log: log.add,
++      onMatch: () => matches++,
++      timeout: timeout,
++      transcribe: (selected, bytes, valid) {
++        calls.add(selected);
++        wav = bytes;
++        current = valid;
++        return reply();
++      },
++    )..configure(mode, zipformer: zipformer, lastFrame: 0);
++  }
++
++  late final WakeRecognizer recognizer;
++  final calls = <VoiceMode>[];
++  final log = <String>[];
++  Uint8List? wav;
++  bool Function()? current;
++  Future<String?> Function() reply = () async => callWakePhrase;
++  int matches = 0;
++  Duration now = Duration.zero;
++
++  void change(VoiceMode mode, {int lastFrame = 0}) =>
++      recognizer.configure(mode, zipformer: true, lastFrame: lastFrame);
++
++  void advance(int seconds) => now += Duration(seconds: seconds);
++}
+diff --git a/app/lib/voice/wake_recognizer.dart b/app/lib/voice/wake_recognizer.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..543e9a8228a41c1b04e3c04e0bb83732c3a630b4
+--- /dev/null
++++ b/app/lib/voice/wake_recognizer.dart
+@@ -0,0 +1,181 @@
++import 'dart:async';
++import 'dart:collection';
++import 'dart:typed_data';
++
++import '../speech/deepseek_speech.dart';
++import '../state/voice_settings.dart';
++import 'call_wake_phrase.dart';
++import 'streaming_asr.dart';
++
++typedef WakeTranscribe = Future<String?> Function(VoiceMode mode, Uint8List wav, bool Function() current);
++
++bool wakeNeedsZipformer(VoiceMode mode) => mode == VoiceMode.auto || mode == VoiceMode.system;
++
++String _engine(VoiceMode mode) => switch (mode) {
++  VoiceMode.deepseek => 'DeepSeek',
++  VoiceMode.cloud => 'OpenAI-compatible',
++  VoiceMode.engine => 'SenseVoice',
++  VoiceMode.auto || VoiceMode.system => 'Zipformer',
++};
++
++// Share the budget across mode changes and restarts of the microphone.
++// A timed-out HTTP operation may still be running. Never queue audio behind it.
++class WakeLimits {
++  WakeLimits([this._now]);
++  final Duration Function()? _now;
++  final _clock = Stopwatch()..start();
++  final _uploads = Queue<Duration>();
++  bool _cloudBusy = false;
++  bool _engineBusy = false;
++
++  String? _reserve(bool cloud) {
++    if (cloud ? _cloudBusy : _engineBusy) return 'busy';
++    if (cloud) {
++      final now = _now?.call() ?? _clock.elapsed;
++      while (_uploads.isNotEmpty && now - _uploads.first >= const Duration(minutes: 1)) {
++        _uploads.removeFirst();
++      }
++      if (_uploads.isNotEmpty && now - _uploads.last < const Duration(seconds: 5)) return 'cooldown';
++      if (_uploads.length >= 6) return 'rate_limit';
++      _uploads.addLast(now);
++      _cloudBusy = true;
++    } else {
++      _engineBusy = true;
++    }
++    return null;
++  }
++
++  void _release(bool cloud) {
++    if (cloud) {
++      _cloudBusy = false;
++    } else {
++      _engineBusy = false;
++    }
++  }
++}
++
++// A cloud service can return arbitrary text, even an echoed request or error.
++// Log short Chinese transcripts and the known stray-letter suffix only.
++final _safeTranscript = RegExp(r'^[\u3400-\u9fff ，。！？、…「」]{1,40}[a-zA-Z]?$');
++
++String _diagnosticText(String text) =>
++    text.isEmpty || _safeTranscript.hasMatch(text) ? text : '[redacted]';
++
++class WakeRecognizer {
++  WakeRecognizer(this._mode, {
++    required this.transcribe,
++    required this.limits,
++    required this.log,
++    required this.onMatch,
++    this.timeout = const Duration(seconds: 5),
++  });
++
++  final WakeTranscribe transcribe;
++  final WakeLimits limits;
++  final void Function(String) log;
++  final void Function() onMatch;
++  final Duration timeout;
++  VoiceMode _mode;
++  VoiceMode get mode => _mode;
++  bool _zipformer = false;
++  int _generation = 0;
++  int _discardThrough = 0;
++
++  void configure(VoiceMode mode, {required bool zipformer, required int lastFrame}) {
++    // Even pre-roll recorded before switching to cloud must stay on device.
++    invalidate();
++    _discardThrough = lastFrame;
++    _mode = mode;
++    _zipformer = zipformer;
++    final reason = wakeNeedsZipformer(mode) ? ' reason=system_cannot_accept_background_pcm' : '';
++    log('mode=${mode.name} engine=${_engine(mode)} zipformerAvailable=$zipformer$reason');
++  }
++
++  void invalidate() => _generation++;
++
++  Future<void> confirm(StreamingAsrFinal event) async {
++    final s = event.wakeSegment;
++    if (s == null || event.endpoint != StreamingAsrEndpoint.pause) return;
++    final mode = _mode;
++    final id = 'mode=${mode.name} endFrame=${s.endFrame}';
++    final cloud = mode == VoiceMode.cloud || mode == VoiceMode.deepseek;
++    final rms = s.rms;
++    log('candidate $id startFrame=${s.startFrame} onsetFrame=${s.onsetFrame} '
++        'durationMs=${s.pcm.length ~/ 32} speechMs=${s.speechSamples ~/ 16} '
++        'voicedMs=${s.voicedSamples ~/ 16} rms=${rms.toStringAsFixed(1)} dropped=${s.droppedFrames}');
++    final rejection = switch (s) {
++      _ when s.invalid || s.droppedFrames != 0 => 'frame_gap',
++      _ when s.startFrame <= _discardThrough => 'mode_changed',
++      _ when s.speechSamples > maxWakeSpeechSamples || s.pcm.length > WakeAsrSegment.maxPcmBytes => 'too_long',
++      _ when s.speechSamples < 280 * 16 || s.voicedSamples < 180 * 16 => 'too_short',
++      _ when !rms.isFinite || rms < 250 => 'low_energy',
++      _ => null,
++    };
++    if (rejection != null) {
++      log('reject $id reason=$rejection matched=false');
++      return;
++    }
++
++    bool check(String engine, String text) {
++      final matched = matchesCallWakePhrase(text, speechSamples: s.speechSamples);
++      log('confirm $id engine=$engine text="${_diagnosticText(text)}" matched=$matched');
++      if (matched) {
++        invalidate();
++        onMatch();
++      }
++      return matched;
++    }
++
++    void local(String reason) {
++      if (!_zipformer) {
++        log('fallback $id engine=none reason=$reason zipformerAvailable=false matched=false');
++        return;
++      }
++      log('fallback $id engine=Zipformer reason=$reason final="${_diagnosticText(event.text)}" '
++          'lastPartial="${_diagnosticText(event.lastPartial)}"');
++      check('Zipformer', event.text.isEmpty ? event.lastPartial : event.text);
++    }
++
++    if (wakeNeedsZipformer(mode)) {
++      local('system_cannot_accept_background_pcm');
++      return;
++    }
++    final skip = cloud && rms < 350 ? 'low_upload_energy' : limits._reserve(cloud);
++    if (skip != null) {
++      local(skip);
++      return;
++    }
++
++    final generation = _generation;
++    var expired = false;
++    bool current() => !expired && generation == _generation;
++    final engine = _engine(mode);
++    log('confirm $id engine=$engine start');
++    String? text;
++    String? failure;
++    try {
++      text = await Future<String?>.sync(() => transcribe(mode, wakeWav(s.pcm), current))
++          .whenComplete(() => limits._release(cloud))
++          .timeout(timeout);
++    } on TimeoutException {
++      failure = 'timeout';
++    } on DeepSeekSpeechError catch (error) {
++      failure = error.failure.name;
++    } catch (_) {
++      failure = 'transcription_failed';
++    } finally {
++      expired = true;
++    }
++    if (generation != _generation) {
++      log('discard $id engine=$engine reason=stale matched=false');
++      return;
++    }
++    if (text == null) {
++      local(failure ?? 'unavailable');
++    } else if (!check(engine, text)) {
++      local(text.trim().isEmpty ? 'empty' : 'no_match');
++    }
++  }
++}
++
++Uint8List wakeWav(Uint8List pcm) => deepSeekWav(pcm, rate: 16000);
