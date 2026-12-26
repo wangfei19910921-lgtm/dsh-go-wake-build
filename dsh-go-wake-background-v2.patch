@@ -770,7 +770,7 @@ index 28978c91a8a541c9aea28c19ab8f62d515aaa0bb..59bdb62078b630885620236deb25e53d
  class _CloudAsrForm extends ConsumerStatefulWidget {
    const _CloudAsrForm();
 diff --git a/app/lib/ui/shell/system_entry_host.dart b/app/lib/ui/shell/system_entry_host.dart
-index dfa538369ede69c0ce4f1afab87b075c94db661e..0cabff7e7d79f16e8498e253c148600623e2b5b1 100644
+index dfa538369ede69c0ce4f1afab87b075c94db661e..ea6cc2668acb73bf6bada8ca45ff365ba9b20202 100644
 --- a/app/lib/ui/shell/system_entry_host.dart
 +++ b/app/lib/ui/shell/system_entry_host.dart
 @@ -41,9 +41,11 @@ import '../../state/draft_store.dart';
@@ -805,7 +805,7 @@ index dfa538369ede69c0ce4f1afab87b075c94db661e..0cabff7e7d79f16e8498e253c1486006
 +        bool fresh() => current() && generation == _entryGeneration && !callNavigation.active &&
 +            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
 +            wakeListeningArmed(ref.read(wakeListeningProvider));
-+        await _untilResumed(timeout: const Duration(seconds: 10));
++        await _untilResumed(timeout: const Duration(seconds: 2));
 +        if (!fresh() || !await wakeEntryPending(detectedAt) || !fresh()) return;
 +        await settleWakeFocus();
 +        if (!fresh() || !await _showChat(current: fresh, wakeAt: detectedAt) || !fresh()) return;
@@ -1490,7 +1490,7 @@ diff --git a/docs/architecture.md b/docs/architecture.md
  6. **语音 / 媒体 & 本地引擎生命周期**：
 -   - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
 +    - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
-+    - Android 唤醒监听由 `WakeListeningService` 持有麦克风和可停止的常驻通知，经 `dsh/voice` 送入持续的 16 kHz PCM。句首在新流重放最多 300 ms 预录，约 420 ms 停顿后仅确认 280–2000 ms 的短句（有声至少 180 ms）。自动和系统用 Zipformer，引擎仅用本机 SenseVoice，DeepSeek 和自定义云端只发送候选 WAV（间隔至少 5 秒，每分钟最多 6 次）。外部确认不依赖本地转写结果，5 秒超时、失败、限频或未命中时回退到已安装的 Zipformer。切换模式和麦克风交接使旧确认失效。诊断 WAV 留存最近五段实际送入新流的 PCM；匹配后暂时释放麦克风，解锁时前台直接经 `dsh/shortcuts` 打开当前对话，后台有悬浮窗权限时直接启动主界面，否则通过默认数字助理会话启动。后台和通知都只发带进程令牌的主界面 Intent。`MicArbiter` 确认其他录音关闭后才恢复监听和重置识别上下文。Flutter 在导航前独占领取，推入通话页后回执。锁屏、熄屏、启动失败或 10 秒未领取时，先作废直达再发 60 秒的一次性通知。用户点击可重新投递一次，旧回调不能领取。已领取的请求不会因回执延迟再次提醒。停止后旧请求失效。
++    - Android 唤醒监听由 `WakeListeningService` 持有麦克风和可停止的常驻通知，经 `dsh/voice` 送入持续的 16 kHz PCM。句首在新流重放最多 300 ms 预录，约 420 ms 停顿后仅确认 280–2000 ms 的短句（有声至少 180 ms）。自动和系统用 Zipformer，引擎仅用本机 SenseVoice，DeepSeek 和自定义云端只发送候选 WAV（间隔至少 5 秒，每分钟最多 6 次）。外部确认不依赖本地转写结果，5 秒超时、失败、限频或未命中时回退到已安装的 Zipformer。切换模式和麦克风交接使旧确认失效。诊断 WAV 留存最近五段实际送入新流的 PCM；匹配后暂时释放麦克风，解锁时前台直接经 `dsh/shortcuts` 打开当前对话，后台有悬浮窗权限时直接启动主界面，否则通过默认数字助理会话启动。后台和通知都只发带进程令牌的主界面 Intent。`MicArbiter` 确认其他录音关闭后才恢复监听和重置识别上下文。Flutter 在导航前独占领取，推入通话页后回执。锁屏、熄屏、启动失败或 2 秒未领取时，先作废直达再发 60 秒的一次性通知。用户点击可重新投递一次，旧回调不能领取。已领取的请求不会因回执延迟再次提醒。停止后旧请求失效。
     - 媒体生成：`runtime/media/dsh-media/` ↔ `app/lib/state/media_generation.dart`。
     - **本地引擎唯一事实源在原生层**（Android `RuntimeController.kt` / iOS `EngineChannel.swift` / OHOS `RuntimeController.ets`）；Dart `app/lib/runtime/runtime_state.dart` 仅镜像 `dsh/runtime/events`。Android 分层升级由 `RuntimeInstaller.kt` + `EngineUpgrade.kt`（`ENGINE_PATHS` 须与 `runtime/lib/rtbuild.py` 一致）事务替换引擎层并保留用户 `/root`。
     - Android 本机启动的 `dsh` shim 与 Direct 主进程 preload 在 CLI 读 profile 前共用 `runtime/boot/local-web.mjs`，仅向 profile 末尾补入缺失的官方执行主机套件；本机 overlay 的 bridge row 同时启用 `appExecHosts`。普通 web profile 保留已有套件顺序和其他字段；安全模式仍由官方初始化器重建隔离的救援 profile，再执行同一追加步骤。启动准备不受 boot cache 开关影响。
@@ -3319,7 +3319,7 @@ index 0000000000000000000000000000000000000000..543e9a8228a41c1b04e3c04e0bb83732
 +Uint8List wakeWav(Uint8List pcm) => deepSeekWav(pcm, rate: 16000);
 diff --git a/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeLaunch.kt b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeLaunch.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..3e11904c8d94060ba19b6bace281b8743e70047b
+index 0000000000000000000000000000000000000000..375882665af815dc3d955188f1d3c5aa86ff9af7
 --- /dev/null
 +++ b/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeLaunch.kt
 @@ -0,0 +1,55 @@
@@ -3374,7 +3374,7 @@ index 0000000000000000000000000000000000000000..3e11904c8d94060ba19b6bace281b874
 +    }
 +
 +    companion object {
-+        const val OPEN_MS = 10_000L
++        const val OPEN_MS = 2_000L
 +        const val NOTIFICATION_MS = 60_000L
 +    }
 +}
@@ -3418,10 +3418,10 @@ index 0000000000000000000000000000000000000000..d598958c9d5613b5f9d840cd8148180c
 +}
 diff --git a/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeLaunchTest.kt b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeLaunchTest.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..f1162a1c8f5308e8452c3c465bdf100e301d5087
+index 0000000000000000000000000000000000000000..4a7527c82e43d04be382178f9bb688076efa84dc
 --- /dev/null
 +++ b/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/voice/WakeLaunchTest.kt
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,75 @@
 +package io.github.ccch1mneyyy.dsh_app.voice
 +
 +import org.junit.Assert.assertEquals
@@ -3447,21 +3447,27 @@ index 0000000000000000000000000000000000000000..f1162a1c8f5308e8452c3c465bdf100e
 +        val wake = WakeLaunch(100)
 +        assertTrue(wake.blocksMatch(101))
 +        assertNull(wake.deliver(100, true, 101))
-+        assertEquals(100L, wake.deliver(100, false, 4_100))
-+        assertNull(wake.deliver(100, false, 4_101))
-+        assertTrue(wake.pending(100, 9_800))
-+        assertTrue(wake.claim(100, 9_900))
-+        assertFalse(wake.claim(100, 9_901))
-+        assertFalse(wake.notifyOnce(10_100))
-+        assertNull(wake.deliver(100, true, 10_101))
++        assertEquals(100L, wake.deliver(100, false, 1_100))
++        assertNull(wake.deliver(100, false, 1_101))
++        assertTrue(wake.pending(100, 2_098))
++        assertTrue(wake.claim(100, 2_099))
++        assertFalse(wake.claim(100, 2_099))
++        assertFalse(wake.notifyOnce(2_100))
++        assertNull(wake.deliver(100, true, 2_101))
++    }
++
++    @Test fun lateDirectIntentCannotDialOnManualResume() {
++        assertNull(WakeLaunch(100).deliver(100, false, 2_100))
 +    }
 +
 +    @Test fun timeoutRevokesEvenAnEntryAlreadyQueuedInFlutter() {
 +        val wake = WakeLaunch(100)
 +        assertEquals(100L, wake.deliver(100, false, 200))
-+        assertFalse(wake.claim(100, 10_100))
-+        assertTrue(wake.notifyOnce(10_100))
-+        assertNull(wake.deliver(100, false, 10_101))
++        // Manual resume at the deadline, before the timeout callback runs.
++        assertFalse(wake.pending(100, 2_100))
++        assertFalse(wake.claim(100, 2_100))
++        assertTrue(wake.notifyOnce(2_100))
++        assertNull(wake.deliver(100, false, 2_101))
 +        val tap = wake.deliver(100, true, 12_000)!!
 +        assertNull(wake.deliver(100, true, 12_001))
 +        assertFalse(wake.claim(100, 12_002))
