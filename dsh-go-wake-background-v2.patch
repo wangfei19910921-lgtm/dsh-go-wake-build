@@ -3555,3 +3555,83 @@ index 0000000000000000000000000000000000000000..56441f5a573b4ffe3a1b10a7206d0197
 +  });
 +  await Future.wait(removed);
 +}
+diff --git a/app/lib/speech/call/chat_call.dart b/app/lib/speech/call/chat_call.dart
+index 4120934f86b3ace3289b4a8f2f78bd72df6ae851..2cf2fb4d07c679405ccbb3b79a56e3373c12571b 100644
+--- a/app/lib/speech/call/chat_call.dart
++++ b/app/lib/speech/call/chat_call.dart
+@@ -130,10 +130,6 @@ class ChatCallConversation implements CallConversation {
+     _sub?.close();
+     _sub = null;
+-    if (_id case final id?) {
+-      final active = _container.read(callChatProvider);
+-      if (active != null && active.sessionId == id) {
+-        _container.read(callChatProvider.notifier).set(null);
+-      }
+-    }
++    // Back can dispose this during Flutter's tree lock. The page clears the
++    // call on hang-up; openVoiceCall also clears it after the route is gone.
+     unawaited(_replies.close());
+   }
+diff --git a/app/test/speech/voice_call_page_test.dart b/app/test/speech/voice_call_page_test.dart
+index a863192f205b207e600e495747f52a96d246af5a..cc1cb083acd344008a92350d0346b8c1338bd229 100644
+--- a/app/test/speech/voice_call_page_test.dart
++++ b/app/test/speech/voice_call_page_test.dart
+@@ -10,4 +10,6 @@ import 'package:dsh_app/speech/call/voice_call.dart';
+ import 'package:dsh_app/speech/voice_cloud.dart';
+ import 'package:dsh_app/state/app_notes.dart';
++import 'package:dsh_app/state/chat_state.dart' show ChatState, chatProvider;
++import 'package:dsh_app/state/notify_state.dart' show callChatProvider;
+ import 'package:dsh_app/state/streaming_asr_state.dart';
+ import 'package:dsh_app/state/streaming_pcm_state.dart';
+@@ -15,4 +17,5 @@ import 'package:dsh_app/state/voice_state.dart';
+ import 'package:dsh_app/ui/speech/call/call_backdrop.dart';
+ import 'package:dsh_app/ui/speech/call/call_parts.dart';
++import 'package:dsh_app/ui/speech/call_navigation.dart';
+ import 'package:dsh_app/ui/speech/voice_call_page.dart';
+ import 'package:dsh_app/state/android_features.dart' show operatingSystemProvider;
+@@ -33,4 +36,45 @@ void main() {
+   setUp(() => SharedPreferences.setMockInitialValues({}));
+ 
++  testWidgets('back during a chat call releases the route and allows redial', (tester) async {
++    usePhoneView(tester);
++    await tester.pumpWidget(
++      testApp(
++        Scaffold(
++          body: Builder(
++            builder: (context) => TextButton(
++              onPressed: () => openChatCall(context, title: 'test', session: () async => 's1'),
++              child: const Text('dial'),
++            ),
++          ),
++        ),
++        overrides: [
++          chatProvider.overrideWith2((id) => FakeChatController(id, const ChatState(loading: false))),
++          speechAudioProvider.overrideWithValue(FakeAudio()),
++          callRecognizerProvider.overrideWithValue(() async => FakeCloud('test')),
++          voiceBridgeProvider.overrideWithValue(FakeVoiceBridge()),
++          deepSeekSpeechProvider.overrideWithValue(() async => FakeDeepSeek()),
++        ],
++      ),
++    );
++    final container = ProviderScope.containerOf(tester.element(find.text('dial')), listen: false);
++    for (var attempt = 0; attempt < 2; attempt++) {
++      await tester.tap(find.text('dial'));
++      await tester.pump();
++      await pumpFrames(tester, 8);
++      final page = find.byType(VoiceCallPage);
++      expect(callNavigation.active, isTrue);
++      expect(await tester.widget<VoiceCallPage>(page).conversation.send('test'), isTrue);
++      expect(container.read(callChatProvider)?.sessionId, 's1');
++      // Pop without pressing Hang Up so dispose runs with a live chat target.
++      Navigator.of(tester.element(page)).pop();
++      await tester.pump();
++      await pumpFrames(tester, 8);
++      expect(tester.takeException(), isNull);
++      expect(page, findsNothing);
++      expect(callNavigation.active, isFalse);
++      expect(container.read(callChatProvider), isNull);
++    }
++  });
++
+   /// [still]: the system asks for less motion. [opened] runs on the page's first frame.
+   Future<(FakeAudio, FakeConversation)> pumpCall(
